@@ -1,0 +1,72 @@
+# GCode Streamer
+
+This component implements a TCP-based relay between an 3D-printer-style serial
+controller (via a UART bus) and a network client. It accepts GCode lines over
+a TCP socket, forwards them to the serial device, and streams the serial
+device's responses back to the client. It is also registered as a
+`binary_sensor` (active while a TCP client is connected).
+
+> **Note:** This component is only compatible with the ESP8266.
+
+## Configuration
+
+```yaml
+network:
+
+uart:
+  tx_pin: o_tx
+  rx_pin: o_rx
+  baud_rate: 115200
+
+gcodestreamer:
+  name: Printer Relay
+  port: 1212
+  buffer_size: 32
+```
+
+### Variables
+
+- `network:` — required (the component auto-loads `async_tcp`, which depends on `network`).
+- `uart:` — required. The UART bus must have both `tx_pin` and `rx_pin`.
+
+### Optional variables and internals
+
+- `port` (integer, default `1212`): TCP port the component listens on.
+  The Octoprint-style default is 1212 (as used by `pnwcs` plugins).
+- `buffer_size` (integer, 16..64, default `16`): Number of queued send lines
+  (send queue capacity). One command line is at most 80 characters; the queue
+  memory is fixed and allocated at startup.
+
+## Usage
+
+Connect a TCP client to `<host>:<port>` and send GCode lines
+(one per line, `\n`-terminated). Lines are sent to the serial device;
+serial responses are relayed back. The standard printer `ok <n>`
+handshake and line-number protocol are handled automatically,
+including an optimistic resend policy when acknowledgements are missed.
+
+The component doubles as a binary sensor: it reports `on` while a TCP
+client connection is active, so you can use it with `on_board` automations
+and conditions.
+
+### Control directives (sent from the TCP client, case-insensitive)
+
+Lines starting with `;` are interpreted as control commands, not GCode:
+
+| Directive | Effect |
+|---|---|
+| `;RELAYIN` / `;NORELAYIN` | Relay serial input echo to the client on/off |
+| `;RELAYOUT` / `;NORELAYOUT` | Relay serial output to the client on/off |
+| `;DEBUG` / `;NODEBUG` | Verbose protocol debug logging on/off |
+| `;QUIET` / `;NOQUIET` | Suppress regular protocol chatter |
+| `;EXIT` / `;NOEXIT` | Disconnect the TCP client (`Bye Bye`) |
+
+## Implementation notes
+
+- No heap allocation after `setup()`: the send queue is a fixed ring of
+  `buffer_size` slots, and incoming data is staged in a fixed buffer
+  sized `buffer_size * 81` bytes.
+- Lines longer than the 80-character command limit are clamped and dropped
+  (`line_too_long_flag_`).
+- `M117` (LCD status polling) responses are filtered out.
+- Free-heap statistics are included in debug output when `;DEBUG` is enabled.
