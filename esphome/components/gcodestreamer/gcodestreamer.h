@@ -39,6 +39,7 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   void write_to_serial();
   void read_from_serial();
   void process_tcp_buffer();
+  void end_serial_line();
   void dispatch_serial_line(const char *line);
   void serial_in(const char *line);
   void relay_serial_in(const char *line);
@@ -66,6 +67,7 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   std::unique_ptr<char[]> rx_buf_;
   size_t rx_len_{0};
   size_t rx_capacity_{0};
+  bool rx_full_flag_{false};
   bool line_too_long_flag_{false};
   char line_to_send_[MAX_COMMAND_LENGTH + 1]{'\n'};
   bool ready_to_send_flag_{true};
@@ -90,6 +92,7 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   char serial_line_[MAX_COMMAND_LENGTH + 1]{'\0'};
   size_t serial_line_len_{0};
   uint32_t serial_line_start_{0};
+  bool serial_line_overflow_{false};
 };
 
 }  // namespace esphome::gcodestreamer

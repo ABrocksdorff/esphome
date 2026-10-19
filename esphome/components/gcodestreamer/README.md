@@ -11,7 +11,7 @@ device's responses back to the client. It is also registered as a
 ## Configuration
 
 ```yaml
-network:
+wifi:
 
 uart:
   tx_pin: o_tx
@@ -26,7 +26,7 @@ gcodestreamer:
 
 ### Variables
 
-- `network:` — required (the component auto-loads `async_tcp`, which depends on `network`).
+- `wifi:` (or `ethernet:`) — required. The component auto-loads `async_tcp`, which depends on `network`, which pulls in `mdns`; on ESP8266 `mdns` validates against a network interface.
 - `uart:` — required. The UART bus must have both `tx_pin` and `rx_pin`.
 
 ### Optional variables and internals
@@ -34,7 +34,7 @@ gcodestreamer:
 - `port` (integer, default `1212`): TCP port the component listens on.
   The Octoprint-style default is 1212 (as used by `pnwcs` plugins).
 - `buffer_size` (integer, 16..64, default `16`): Number of queued send lines
-  (send queue capacity). One command line is at most 80 characters; the queue
+  (send queue capacity). One command line is at most 95 characters; the queue
   memory is fixed and allocated at startup.
 
 ## Usage
@@ -69,8 +69,11 @@ Lines starting with `;` are interpreted as control commands, not GCode:
 
 - No heap allocation after `setup()`: the send queue is a fixed ring of
   `buffer_size` slots, and incoming data is staged in a fixed buffer
-  sized `buffer_size * 81` bytes.
-- Lines longer than the 80-character command limit are clamped and dropped
-  (`line_too_long_flag_`).
+  sized `buffer_size * 96` bytes.
+- A TCP line longer than 95 characters is dropped with a `Line too long`
+  warning; if the entire RX buffer fills with no newline, a separate
+  `RX buffer full` warning fires.
+- A serial line longer than 95 characters is dropped with a
+  `Serial line too long` warning.
 - `M117` (LCD status polling) responses are filtered out.
 - Free-heap statistics are included in debug output when `;DEBUG` is enabled.

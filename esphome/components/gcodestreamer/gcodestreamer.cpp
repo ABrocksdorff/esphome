@@ -59,7 +59,7 @@ void GCodeStreamer::setup() {
                 size_t free = this->rx_capacity_ - this->rx_len_;
                 if (len > free) {
                   len = free;
-                  this->line_too_long_flag_ = true;
+                  this->rx_full_flag_ = true;
                 }
                 memcpy(this->rx_buf_.get() + this->rx_len_, buf, len);
                 this->rx_len_ += len;
@@ -142,23 +142,32 @@ void GCodeStreamer::read_from_serial() {
       break;
     }
     if (b == '\n') {
-      this->serial_line_[this->serial_line_len_] = '\0';
-      this->dispatch_serial_line(this->serial_line_);
-      this->serial_line_len_ = 0;
+      this->end_serial_line();
       this->serial_line_start_ = now;
     } else if (this->serial_line_len_ < MAX_COMMAND_LENGTH) {
       if (this->serial_line_len_ == 0) {
         this->serial_line_start_ = now;
       }
       this->serial_line_[this->serial_line_len_++] = static_cast<char>(b);
+    } else {
+      this->serial_line_overflow_ = true;
     }
   }
   if (this->serial_line_len_ > 0 && now - this->serial_line_start_ >= READ_TIMEOUT_MS) {
-    this->serial_line_[this->serial_line_len_] = '\0';
-    this->dispatch_serial_line(this->serial_line_);
-    this->serial_line_len_ = 0;
+    this->end_serial_line();
     this->serial_line_start_ = now;
   }
+}
+
+void GCodeStreamer::end_serial_line() {
+  if (this->serial_line_overflow_) {
+    ESP_LOGW(TAG, "Serial line too long");
+  } else {
+    this->serial_line_[this->serial_line_len_] = '\0';
+    this->dispatch_serial_line(this->serial_line_);
+  }
+  this->serial_line_len_ = 0;
+  this->serial_line_overflow_ = false;
 }
 
 void GCodeStreamer::dispatch_serial_line(const char *line) {
@@ -277,6 +286,16 @@ void GCodeStreamer::run_maintenance() {
 }
 
 void GCodeStreamer::process_tcp_buffer() {
+  if (this->rx_full_flag_) {
+    this->rx_full_flag_ = false;
+    this->rx_len_ = 0;
+    ESP_LOGE(TAG, "RX buffer full");
+    if (this->client_connected_) {
+      this->client_->write("RX buffer full\n");
+      this->client_->close();
+    }
+    return;
+  }
   if (this->line_too_long_flag_) {
     this->line_too_long_flag_ = false;
     ESP_LOGW(TAG, "Line too long");
@@ -294,7 +313,7 @@ void GCodeStreamer::process_tcp_buffer() {
   const char *it_line = std::find(begin, end, '\n');
   if (it_line == end) {
     if (this->rx_len_ >= this->rx_capacity_) {
-      this->line_too_long_flag_ = true;
+      this->rx_full_flag_ = true;
     }
     return;
   }
@@ -425,10 +444,12 @@ void GCodeStreamer::reset_state() {
   this->optimistic_resends_ = 0;
 
   this->rx_len_ = 0;
+  this->rx_full_flag_ = false;
   this->line_too_long_flag_ = false;
   this->queue_head_ = 0;
   this->queue_count_ = 0;
   this->serial_line_len_ = 0;
+  this->serial_line_overflow_ = false;
   this->line_number_ = 0;
   this->queue_push("M110");
 }
