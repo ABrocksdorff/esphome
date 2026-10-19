@@ -39,9 +39,8 @@ FINAL_VALIDATE_SCHEMA = uart.final_validate_device_schema(
 
 
 async def to_code(config):
-    var = await binary_sensor.new_binary_sensor(config)
+    var = await binary_sensor.new_binary_sensor(
+        config, config[CONF_PORT], config[CONF_BUFFER_SIZE]
+    )
     await cg.register_component(var, config)
     await uart.register_uart_device(var, config)
-
-    cg.add(var.set_port(config[CONF_PORT]))
-    cg.add(var.set_buffer_size(config[CONF_BUFFER_SIZE]))

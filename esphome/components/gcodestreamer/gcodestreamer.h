@@ -10,10 +10,8 @@
 namespace esphome::gcodestreamer {
 
 static constexpr uint8_t MAX_OPTIMISTIC_RESENDS = 5;
-static constexpr uint8_t DEFAULT_QUEUE_SIZE = 16;
 static constexpr size_t MAX_COMMAND_LENGTH = 95;
 static constexpr size_t MAX_SENT_LINE_LENGTH = MAX_COMMAND_LENGTH + 1 + 1 + 10 + 1 + 3 + 1;
-static constexpr uint16_t DEFAULT_PORT = 1212;
 static constexpr uint32_t TEN_SECONDS_MS = 10 * 1000UL;
 static constexpr uint32_t DEBUG_INTERVAL_MS = 5 * 1000UL;
 static constexpr uint32_t SERIAL_TIMEOUT_MS = 3 * 1000UL;
@@ -26,6 +24,7 @@ struct SendLine {
 
 class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySensor, public Component {
  public:
+  GCodeStreamer(uint16_t port, uint8_t buffer_size) : server_(port), port_(port), buffer_size_(buffer_size) {}
   ~GCodeStreamer() = default;
 
   void setup() override;
@@ -33,9 +32,6 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   void dump_config() override;
   void on_shutdown() override;
   float get_setup_priority() const override { return setup_priority::LATE; }
-
-  void set_port(uint16_t port) { this->port_ = port; }
-  void set_buffer_size(uint8_t size) { this->buffer_size_ = size; }
 
  protected:
   void run_maintenance();
@@ -59,11 +55,11 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
 
   HighFrequencyLoopRequester high_freq_;
 
-  AsyncServer server_{DEFAULT_PORT};
+  AsyncServer server_{0};
   AsyncClient *client_{nullptr};
   bool client_connected_{false};
-  uint16_t port_{DEFAULT_PORT};
-  uint8_t buffer_size_{DEFAULT_QUEUE_SIZE};
+  uint16_t port_;
+  uint8_t buffer_size_;
   FixedVector<SendLine> queue_;
   size_t queue_head_{0};
   size_t queue_count_{0};

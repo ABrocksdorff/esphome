@@ -32,7 +32,6 @@ static bool starts_with(const char *line, const char *prefix) {
 
 void GCodeStreamer::setup() {
   ESP_LOGCONFIG(TAG, "Setting up ...");
-  this->server_ = AsyncServer(this->port_);
   this->server_.begin();
   this->server_.onClient(
       [this](void * /*unused*/, AsyncClient *new_client) {
