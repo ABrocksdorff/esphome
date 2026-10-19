@@ -10,12 +10,13 @@ static optional<uint32_t> parse_trailing_uint(const char *line) {
   while (start > 0 && line[start - 1] >= '0' && line[start - 1] <= '9') {
     start--;
   }
-  if (start == end) {
+  const size_t len = end - start;
+  if (len == 0 || len > 10) {
     return {};
   }
   char digits[11];
-  memcpy(digits, line + start, end - start);
-  digits[end - start] = '\0';
+  memcpy(digits, line + start, len);
+  digits[len] = '\0';
   return parse_number<uint32_t>(digits);
 }
 
@@ -41,7 +42,6 @@ void GCodeStreamer::setup() {
         if (this->client_ == nullptr) {
           this->client_ = new_client;
           this->connecting_flag_ = true;
-          this->reset_state();
 
           new_client->onDisconnect(
               [this](void * /*unused*/, AsyncClient * /*client*/) {
@@ -480,6 +480,10 @@ void GCodeStreamer::on_shutdown() {
   if (this->client_connected_) {
     this->client_->write("GCodeStreamer shutdown\n");
     this->client_->close(true);
+  }
+  if (this->client_ != nullptr) {
+    delete this->client_;  // NOLINT
+    this->client_ = nullptr;
   }
 }
 
