@@ -3,6 +3,7 @@
 #include "esphome/components/async_tcp/async_tcp.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/uart/uart.h"
+#include "esphome/core/application.h"
 #include "esphome/core/component.h"
 #include "esphome/core/helpers.h"
 
@@ -37,24 +38,23 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   void set_buffer_size(uint8_t size) { this->buffer_size_ = size; }
 
  protected:
-  void maintenance_();
-  void debug_();
-  void write_to_serial_();
-  void read_from_serial_();
-  void read_buffer_();
-  int timed_read_();
-  int read_line_into_(char *buffer);
-  void serial_in_(const char *line);
-  void relay_serial_in_(const char *line);
-  void relay_serial_out_(const char *line);
-  void send_line_();
-  void reset_();
-  void reset_printer_();
-  bool queue_empty_() const;
-  bool queue_full_() const;
-  const char *queue_front_() const;
-  void queue_pop_();
-  void queue_push_(const char *line);
+  void run_maintenance();
+  void run_debug();
+  void write_to_serial();
+  void read_from_serial();
+  void process_tcp_buffer();
+  void dispatch_serial_line(const char *line);
+  void serial_in(const char *line);
+  void relay_serial_in(const char *line);
+  void relay_serial_out(const char *line);
+  void send_line();
+  void reset_state();
+  void reset_printer();
+  bool is_queue_empty() const;
+  bool is_queue_full() const;
+  const char *queue_front() const;
+  void queue_pop();
+  void queue_push(const char *line);
   uint8_t checksum_line(const char *line) const;
 
   HighFrequencyLoopRequester high_freq_;
@@ -90,6 +90,10 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   uint32_t debug_last_{0};
   uint32_t maintenance_last_{0};
   uint16_t loops_{0};
+
+  char serial_line_[MAX_COMMAND_LENGTH + 1]{'\0'};
+  size_t serial_line_len_{0};
+  uint32_t serial_line_start_{0};
 };
 
 }  // namespace esphome::gcodestreamer

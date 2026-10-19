@@ -42,7 +42,7 @@ void GCodeStreamer::setup() {
         if (this->client_ == nullptr) {
           this->client_ = new_client;
           this->connecting_flag_ = true;
-          this->reset_();
+          this->reset_state();
 
           new_client->onDisconnect(
               [this](void * /*unused*/, AsyncClient * /*client*/) {
@@ -93,10 +93,11 @@ void GCodeStreamer::setup() {
   this->maintenance_last_ = millis();
 
   // reset on boot
-  this->reset_printer_();
+  this->reset_printer();
 }
 
 void GCodeStreamer::loop() {
+  const uint32_t now = App.get_loop_component_start_time();
   this->loops_++;
   if (this->connecting_flag_) {
     this->connecting_flag_ = false;
@@ -107,7 +108,7 @@ void GCodeStreamer::loop() {
       this->publish_state(true);
       this->client_->write("GCodeStreamer ready\n");
       this->high_freq_.start();
-      this->last_recv_tcp_ = millis();
+      this->last_recv_tcp_ = now;
       const IPAddress ip = this->client_->remoteIP();
       char ip_str[16];
       snprintf(ip_str, sizeof(ip_str), "%" PRIu8 ".%" PRIu8 ".%" PRIu8 ".%" PRIu8, ip[0], ip[1], ip[2], ip[3]);
@@ -120,116 +121,105 @@ void GCodeStreamer::loop() {
     this->high_freq_.stop();
     this->debug_enabled_ = false;
     this->publish_state(false);
-    this->reset_printer_();
+    this->reset_printer();
     ESP_LOGI(TAG, "Client disconnected");
   }
-  this->read_from_serial_();
-  this->write_to_serial_();
-  this->read_buffer_();
-  if (millis() - this->maintenance_last_ >= TEN_SECONDS_MS) {
-    this->maintenance_last_ = millis();
-    this->maintenance_();
+  this->read_from_serial();
+  this->write_to_serial();
+  this->process_tcp_buffer();
+  if (now - this->maintenance_last_ >= TEN_SECONDS_MS) {
+    this->maintenance_last_ = now;
+    this->run_maintenance();
   }
-  if (this->debug_enabled_ && millis() - this->debug_last_ >= DEBUG_INTERVAL_MS) {
-    this->debug_last_ = millis();
-    this->debug_();
+  if (this->debug_enabled_ && now - this->debug_last_ >= DEBUG_INTERVAL_MS) {
+    this->debug_last_ = now;
+    this->run_debug();
   }
 }
 
-// from Stream.h private method to read stream with timeout
-int GCodeStreamer::timed_read_() {
-  const uint32_t start_millis = millis();
-  int int_read = 0;
-  do {
-    int_read = this->read();
-    if (int_read >= 0) {
-      return int_read;
+void GCodeStreamer::read_from_serial() {
+  const uint32_t now = App.get_loop_component_start_time();
+  while (this->available() > 0) {
+    const int b = this->read();
+    if (b < 0) {
+      break;
     }
-    delay(0);
-  } while (millis() - start_millis < READ_TIMEOUT_MS);
-  return -1;  // -1 indicates timeout
-}
-
-int GCodeStreamer::read_line_into_(char *buffer) {
-  int int_timed_read = this->timed_read_();
-  int n = 0;
-  while (int_timed_read >= 0 && int_timed_read != '\n' &&
-         static_cast<size_t>(n) < MAX_COMMAND_LENGTH) {
-    buffer[n++] = static_cast<char>(int_timed_read);
-    int_timed_read = this->timed_read_();
-  }
-  buffer[n] = '\0';
-  return n;
-}
-
-void GCodeStreamer::read_from_serial_() {
-  while (this->available() > 2) {
-    char line[MAX_COMMAND_LENGTH + 1];
-    this->read_line_into_(line);
-    if (this->relay_serial_in_flag_) {
-      this->relay_serial_in_(line);
-    } else if (!this->quiet_flag_) {
-      this->serial_in_(line);
+    if (b == '\n') {
+      this->serial_line_[this->serial_line_len_] = '\0';
+      this->dispatch_serial_line(this->serial_line_);
+      this->serial_line_len_ = 0;
+      this->serial_line_start_ = now;
+    } else if (this->serial_line_len_ < MAX_COMMAND_LENGTH) {
+      if (this->serial_line_len_ == 0) {
+        this->serial_line_start_ = now;
+      }
+      this->serial_line_[this->serial_line_len_++] = static_cast<char>(b);
     }
-    this->last_recv_serial_ = millis();
-    if (starts_with(line, "ok")) {
-      // ok
+  }
+  if (this->serial_line_len_ > 0 && now - this->serial_line_start_ >= READ_TIMEOUT_MS) {
+    this->serial_line_[this->serial_line_len_] = '\0';
+    this->dispatch_serial_line(this->serial_line_);
+    this->serial_line_len_ = 0;
+    this->serial_line_start_ = now;
+  }
+}
+
+void GCodeStreamer::dispatch_serial_line(const char *line) {
+  if (this->relay_serial_in_flag_) {
+    this->relay_serial_in(line);
+  } else if (!this->quiet_flag_) {
+    this->serial_in(line);
+  }
+  const uint32_t now = App.get_loop_component_start_time();
+  this->last_recv_serial_ = now;
+  if (starts_with(line, "ok")) {
+    this->ready_to_send_flag_ = true;
+    this->optimistic_resends_ = 0;
+  } else if (starts_with(line, "echo:busy:")) {
+    this->printer_timeout_ = now + SERIAL_TIMEOUT_MS;
+  } else if (starts_with(line, "Resend:")) {
+    this->resend_last_line_flag_ = true;
+    auto parsed = parse_trailing_uint(line);
+    if (parsed) {
+      this->line_number_ = *parsed;
+      ESP_LOGI(TAG, "Resend with line number: %" PRIu32, this->line_number_);
+    } else {
+      ESP_LOGW(TAG, "Resend failed to parse line number: %s", line);
+    }
+  } else if (starts_with(line, "wait")) {
+    if (!this->ready_to_send_flag_) {
       this->ready_to_send_flag_ = true;
-      this->optimistic_resends_ = 0;
-    } else if (starts_with(line, "echo:busy:")) {
-      // echo:busy: processing
-      this->printer_timeout_ = this->last_recv_serial_ + SERIAL_TIMEOUT_MS;
-    } else if (starts_with(line, "Resend:")) {
-      // Resend: N
+      this->printer_timeout_ = now + SERIAL_TIMEOUT_MS;
       this->resend_last_line_flag_ = true;
+      if (this->line_number_ > 0) {
+        this->line_number_--;
+      }
+      ESP_LOGW(TAG, "Optimistic resend after wait: %s", this->line_to_send_);
+      this->optimistic_resends_++;
+    }
+  } else if (starts_with(line, "Error")) {
+    ESP_LOGW(TAG, "%s", line);
+    if (starts_with(line, "Error:checksum")) {
       auto parsed = parse_trailing_uint(line);
       if (parsed) {
-        this->line_number_ = *parsed;
-        ESP_LOGI(TAG, "Resend with line number: %" PRIu32, this->line_number_);
-      } else {
-        ESP_LOGW(TAG, "Resend failed to parse line number: %s", line);
+        this->line_number_ = *parsed + 1;
       }
-    } else if (starts_with(line, "wait")) {
-      // wait
-      // either our line got lost or we didnt get ok
-      if (!this->ready_to_send_flag_) {
-        this->ready_to_send_flag_ = true;
-        this->printer_timeout_ = this->last_recv_serial_ + SERIAL_TIMEOUT_MS;
-        this->resend_last_line_flag_ = true;
-        if (this->line_number_ > 0) {
-          // assume our line got lost
-          this->line_number_--;
-        }
-        ESP_LOGW(TAG, "Optimistic resend after wait: %s", this->line_to_send_);
-        this->optimistic_resends_++;
+      this->resend_last_line_flag_ = true;
+      ESP_LOGW(TAG, "Resend after checksum mismatch: %s", this->line_to_send_);
+    } else if (starts_with(line, "Error:Line")) {
+      auto parsed = parse_trailing_uint(line);
+      if (parsed) {
+        this->line_number_ = *parsed + 1;
       }
-    } else if (starts_with(line, "Error")) {
-      ESP_LOGW(TAG, "%s", line);  // ALWAYS LOG
-      if (starts_with(line, "Error:checksum")) {
-        // Error:checksum mismatch, Last Line: 1018
-        auto parsed = parse_trailing_uint(line);
-        if (parsed) {
-          this->line_number_ = *parsed + 1;
-        }
-        this->resend_last_line_flag_ = true;
-        ESP_LOGW(TAG, "Resend after checksum mismatch: %s", this->line_to_send_);
-      } else if (starts_with(line, "Error:Line")) {
-        // Error:Line Number is not Last Line Number+1, Last Line: 0
-        auto parsed = parse_trailing_uint(line);
-        if (parsed) {
-          this->line_number_ = *parsed + 1;
-        }
-        this->resend_last_line_flag_ = true;
-        this->ready_to_send_flag_ = true;
-        this->printer_timeout_ = this->last_recv_serial_ + SERIAL_TIMEOUT_MS;
-        ESP_LOGW(TAG, "Resend after line number mismatch: %s", this->line_to_send_);
-      }
+      this->resend_last_line_flag_ = true;
+      this->ready_to_send_flag_ = true;
+      this->printer_timeout_ = now + SERIAL_TIMEOUT_MS;
+      ESP_LOGW(TAG, "Resend after line number mismatch: %s", this->line_to_send_);
     }
-    delay(0);
   }
 }
 
-void GCodeStreamer::serial_in_(const char *line) {
+void GCodeStreamer::serial_in(const char *line) {
   if (this->client_connected_) {
     char to_send[MAX_COMMAND_LENGTH + 2];
     snprintf(to_send, sizeof(to_send), "%s\n", line);
@@ -237,16 +227,16 @@ void GCodeStreamer::serial_in_(const char *line) {
   }
 }
 
-void GCodeStreamer::relay_serial_in_(const char *line) {
+void GCodeStreamer::relay_serial_in(const char *line) {
   if (this->client_connected_) {
     char to_send[MAX_COMMAND_LENGTH + 2 + 10 + 6];
     snprintf(to_send, sizeof(to_send), "%" PRIu32 " recv %s\n", this->last_recv_serial_, line);
     this->client_->write(to_send);
-    this->serial_in_(line);
+    this->serial_in(line);
   }
 }
 
-void GCodeStreamer::relay_serial_out_(const char *line) {
+void GCodeStreamer::relay_serial_out(const char *line) {
   if (this->client_connected_) {
     char to_send[MAX_SENT_LINE_LENGTH + 10 + 6];
     snprintf(to_send, sizeof(to_send), "%" PRIu32 " send %s\n", this->last_send_serial_, line);
@@ -254,8 +244,7 @@ void GCodeStreamer::relay_serial_out_(const char *line) {
   }
 }
 
-void GCodeStreamer::debug_() {
-  // this is somewhat problematic
+void GCodeStreamer::run_debug() {
   if (this->client_connected_) {
     char to_send[170];
     snprintf(to_send, sizeof(to_send),
@@ -270,20 +259,19 @@ void GCodeStreamer::debug_() {
   this->loops_ = 0;
 }
 
-void GCodeStreamer::maintenance_() {
+void GCodeStreamer::run_maintenance() {
   if (this->client_connected_) {
-    if (this->queue_empty_()) {
-      if (millis() > this->last_recv_tcp_ + TCP_IDLE_TIME_MS) {
+    const uint32_t now = App.get_loop_component_start_time();
+    if (this->is_queue_empty()) {
+      if (now > this->last_recv_tcp_ + TCP_IDLE_TIME_MS) {
         if (this->no_exit_flag_) {
           return;
         }
-        // no input,queue empty
         this->client_->write("Close idle connection\n");
         this->client_->close();
         ESP_LOGI(TAG, "Close idle connection");
       }
     } else if (this->optimistic_resends_ >= MAX_OPTIMISTIC_RESENDS) {
-      // printer gone
       this->client_->write("Printer off-line, close connection\n");
       this->client_->close();
       ESP_LOGI(TAG, "Printer off-line, close connection");
@@ -291,7 +279,7 @@ void GCodeStreamer::maintenance_() {
   }
 }
 
-void GCodeStreamer::read_buffer_() {
+void GCodeStreamer::process_tcp_buffer() {
   if (this->line_too_long_flag_) {
     this->line_too_long_flag_ = false;
     ESP_LOGW(TAG, "Line too long");
@@ -301,14 +289,13 @@ void GCodeStreamer::read_buffer_() {
     }
     return;
   }
-  if (this->queue_full_() || this->rx_len_ == 0) {
+  if (this->is_queue_full() || this->rx_len_ == 0) {
     return;
   }
   const char *begin = this->rx_buf_.get();
   const char *end = begin + this->rx_len_;
   const char *it_line = std::find(begin, end, '\n');
   if (it_line == end) {
-    // so far no cmd
     if (this->rx_len_ >= this->rx_capacity_) {
       this->line_too_long_flag_ = true;
     }
@@ -322,7 +309,6 @@ void GCodeStreamer::read_buffer_() {
   }
 
   char line[MAX_COMMAND_LENGTH + 1];
-  // remove blank and *, ALL CAPS
   size_t j = 0;
   for (size_t i = 0; i < line_len; i++) {
     const char c = this->rx_buf_.get()[i];
@@ -349,7 +335,7 @@ void GCodeStreamer::read_buffer_() {
     } else if (starts_with(line, ";DEBUG")) {
       this->loops_ = 0;
       this->debug_enabled_ = true;
-      this->debug_last_ = millis();
+      this->debug_last_ = App.get_loop_component_start_time();
     } else if (starts_with(line, ";QUIET")) {
       this->quiet_flag_ = true;
     } else if (starts_with(line, ";EXIT")) {
@@ -368,41 +354,37 @@ void GCodeStreamer::read_buffer_() {
     } else if (starts_with(line, ";NOEXIT")) {
       this->no_exit_flag_ = true;
     }
-
-    // comments
     return;
   }
 
-  // LCD message is problematic
   if (starts_with(line, "M117")) {
     return;
   }
 
   const char *it_comment = static_cast<const char *>(memchr(line, ';', j));
   if (it_comment == nullptr) {
-    this->queue_push_(line);
+    this->queue_push(line);
   } else {
     line[it_comment - line] = '\0';
-    this->queue_push_(line);
+    this->queue_push(line);
   }
 }
 
-void GCodeStreamer::write_to_serial_() {
+void GCodeStreamer::write_to_serial() {
+  const uint32_t now = App.get_loop_component_start_time();
   if (this->ready_to_send_flag_) {
     if (this->resend_last_line_flag_) {
-      this->send_line_();
-    } else if (!this->queue_empty_()) {
-      const char *front = this->queue_front_();
+      this->send_line();
+    } else if (!this->is_queue_empty()) {
+      const char *front = this->queue_front();
       memcpy(this->line_to_send_, front, strlen(front) + 1);
-      this->queue_pop_();
-      this->send_line_();
+      this->queue_pop();
+      this->send_line();
     }
-  } else if (millis() > this->printer_timeout_ && this->optimistic_resends_ < MAX_OPTIMISTIC_RESENDS) {
-    // printer timeout
+  } else if (now > this->printer_timeout_ && this->optimistic_resends_ < MAX_OPTIMISTIC_RESENDS) {
     this->ready_to_send_flag_ = true;
     this->resend_last_line_flag_ = true;
     if (this->line_number_ > 0) {
-      // assume our line got lost
       this->line_number_--;
     }
     ESP_LOGW(TAG, "Optimistic resend after timeout: %s", this->line_to_send_);
@@ -410,7 +392,8 @@ void GCodeStreamer::write_to_serial_() {
   }
 }
 
-void GCodeStreamer::send_line_() {
+void GCodeStreamer::send_line() {
+  const uint32_t now = App.get_loop_component_start_time();
   char line_send[MAX_SENT_LINE_LENGTH];
   if (snprintf(line_send, sizeof(line_send), "N%" PRIu32 "%s", this->line_number_, this->line_to_send_) >=
       static_cast<int>(sizeof(line_send))) {
@@ -420,17 +403,17 @@ void GCodeStreamer::send_line_() {
            this->checksum_line(line_send));
   this->write_str(line_send);
   this->write_byte('\n');
-  this->last_send_serial_ = millis();
-  this->printer_timeout_ = this->last_send_serial_ + SERIAL_TIMEOUT_MS;
+  this->last_send_serial_ = now;
+  this->printer_timeout_ = now + SERIAL_TIMEOUT_MS;
   if (this->relay_serial_out_flag_) {
-    this->relay_serial_out_(line_send);
+    this->relay_serial_out(line_send);
   }
   this->resend_last_line_flag_ = false;
   this->ready_to_send_flag_ = false;
   this->line_number_++;
 }
 
-void GCodeStreamer::reset_() {
+void GCodeStreamer::reset_state() {
   this->flush();
 
   this->line_to_send_[0] = '\n';
@@ -444,46 +427,40 @@ void GCodeStreamer::reset_() {
   this->debug_enabled_ = false;
   this->optimistic_resends_ = 0;
 
-  // clear buffers and queue
   this->rx_len_ = 0;
   this->line_too_long_flag_ = false;
   this->queue_head_ = 0;
   this->queue_count_ = 0;
-  // reset line number
+  this->serial_line_len_ = 0;
   this->line_number_ = 0;
-  this->queue_push_("M110");
+  this->queue_push("M110");
 }
 
-void GCodeStreamer::reset_printer_() {
-  this->reset_();
-  // turn off heater
-  this->queue_push_("M140S0");
-  // turn off heater
-  this->queue_push_("M104S0");
-  // Turn off one of the fans. If no fan index is given, the print cooling fan.
-  this->queue_push_("M107");
-  // home only X
-  this->queue_push_("G28X");
+void GCodeStreamer::reset_printer() {
+  this->reset_state();
+  this->queue_push("M140S0");
+  this->queue_push("M104S0");
+  this->queue_push("M107");
+  this->queue_push("G28X");
 }
 
-void GCodeStreamer::queue_push_(const char *line) {
+void GCodeStreamer::queue_push(const char *line) {
   if (this->queue_count_ >= this->queue_.capacity()) {
     return;
   }
+  const size_t len = std::min(strlen(line), MAX_COMMAND_LENGTH);
   const size_t idx = (this->queue_head_ + this->queue_count_) % this->queue_.capacity();
-  const size_t len = strlen(line);
-  SendLine &slot = this->queue_[idx];
-  memcpy(slot.text.data(), line, len + 1);
+  memcpy(this->queue_[idx].text.data(), line, len + 1);
   this->queue_count_++;
 }
 
-bool GCodeStreamer::queue_empty_() const { return this->queue_count_ == 0; }
+bool GCodeStreamer::is_queue_empty() const { return this->queue_count_ == 0; }
 
-bool GCodeStreamer::queue_full_() const { return this->queue_count_ >= this->queue_.capacity(); }
+bool GCodeStreamer::is_queue_full() const { return this->queue_count_ >= this->queue_.capacity(); }
 
-const char *GCodeStreamer::queue_front_() const { return this->queue_[this->queue_head_].text.data(); }
+const char *GCodeStreamer::queue_front() const { return this->queue_[this->queue_head_].text.data(); }
 
-void GCodeStreamer::queue_pop_() {
+void GCodeStreamer::queue_pop() {
   this->queue_head_ = (this->queue_head_ + 1) % this->queue_.capacity();
   this->queue_count_--;
 }
