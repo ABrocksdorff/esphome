@@ -45,6 +45,10 @@ serial responses are relayed back. The standard printer `ok <n>`
 handshake and line-number protocol are handled automatically,
 including an optimistic resend policy when acknowledgements are missed.
 
+On TCP connect and disconnect the printer is reset: heaters/fans are turned
+off, X is homed, and the line-number counter is re-initialized. The printer is
+not touched at firmware boot.
+
 The component doubles as a binary sensor: it reports `on` while a TCP
 client connection is active, so you can use it with `on_board` automations
 and conditions.

@@ -90,9 +90,6 @@ void GCodeStreamer::setup() {
 
   this->publish_initial_state(false);
   this->maintenance_last_ = millis();
-
-  // reset on boot
-  this->reset_printer();
 }
 
 void GCodeStreamer::loop() {
@@ -112,6 +109,7 @@ void GCodeStreamer::loop() {
       char ip_str[16];
       snprintf(ip_str, sizeof(ip_str), "%" PRIu8 ".%" PRIu8 ".%" PRIu8 ".%" PRIu8, ip[0], ip[1], ip[2], ip[3]);
       ESP_LOGI(TAG, "New client connected from %s", ip_str);
+      this->reset_printer();
     }
   } else if (this->disconnecting_flag_) {
     this->disconnecting_flag_ = false;
