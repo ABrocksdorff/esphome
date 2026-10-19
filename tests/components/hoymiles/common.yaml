@@ -1,0 +1,18 @@
+esphome:
+  name: hoytest
+
+hoymiles:
+  id: hoy1
+  serial: 0x112100000000
+  dtu_serial: 0x1121ffffffff
+  model: HM_1CH
+  ce_pin:
+    number: 18
+  irq_pin:
+    number: 20
+  dc_voltage0:
+    name: DC Voltage
+  dc_power0:
+    name: DC Power
+  ac_power:
+    name: AC Power
