@@ -44,9 +44,13 @@ void GCodeStreamer::setup() {
           this->connecting_flag_ = true;
 
           new_client->onDisconnect(
-              [this](void * /*unused*/, AsyncClient * /*client*/) {
+              [this](void * /*unused*/, AsyncClient *client) {
                 this->client_connected_ = false;
                 this->disconnecting_flag_ = true;
+                if (client != nullptr) {
+                  delete client;  // NOLINT
+                }
+                this->client_ = nullptr;
               },
               nullptr);
 
@@ -256,7 +260,7 @@ void GCodeStreamer::run_debug() {
     snprintf(to_send, sizeof(to_send),
              "%" PRIu32 " dbug bs %zu qs %zu fh %" PRIu32 " l# %" PRIu32 " lc %u rs %" PRIu32 " ss %" PRIu32
              " rt %" PRIu32 "\n",
-             millis(), this->rx_len_, this->queue_count_,
+             App.get_loop_component_start_time(), this->rx_len_, this->queue_count_,
              static_cast<uint32_t>(ESP.getFreeHeap()),  // NOLINT(readability-static-accessed-through-instance)
              this->line_number_, this->loops_, this->last_recv_serial_, this->last_send_serial_,
              this->last_recv_tcp_);
