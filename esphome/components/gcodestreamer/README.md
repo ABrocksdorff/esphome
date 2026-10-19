@@ -1,6 +1,6 @@
 # GCode Streamer
 
-This component implements a TCP-based relay between an 3D-printer-style serial
+This component implements a TCP-based relay between a 3D-printer-style serial
 controller (via a UART bus) and a network client. It accepts GCode lines over
 a TCP socket, forwards them to the serial device, and streams the serial
 device's responses back to the client. It is also registered as a
@@ -63,7 +63,8 @@ Lines starting with `;` are interpreted as control commands, not GCode:
 | `;RELAYOUT` / `;NORELAYOUT` | Relay serial output to the client on/off |
 | `;DEBUG` / `;NODEBUG` | Verbose protocol debug logging on/off |
 | `;QUIET` / `;NOQUIET` | Suppress regular protocol chatter |
-| `;EXIT` / `;NOEXIT` | Disconnect the TCP client (`Bye Bye`) |
+| `;EXIT` | Disconnect the TCP client (`Bye Bye`) |
+| `;NOEXIT` | Suppress the automatic idle-timeout disconnect (one-way; `;EXIT` still works) |
 
 ## Implementation notes
 
