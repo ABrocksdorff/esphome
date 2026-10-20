@@ -47,6 +47,9 @@ void GCodeStreamer::setup() {
               [this](void * /*unused*/, AsyncClient *client) {
                 this->client_connected_ = false;
                 this->disconnecting_flag_ = true;
+                this->rx_len_ = 0;
+                this->rx_full_flag_ = false;
+                this->line_too_long_flag_ = false;
                 if (client != nullptr) {
                   delete client;  // NOLINT
                 }
@@ -453,9 +456,6 @@ void GCodeStreamer::reset_state_() {
   this->debug_enabled_ = false;
   this->optimistic_resends_ = 0;
 
-  this->rx_len_ = 0;
-  this->rx_full_flag_ = false;
-  this->line_too_long_flag_ = false;
   this->queue_head_ = 0;
   this->queue_count_ = 0;
   this->serial_line_len_ = 0;
