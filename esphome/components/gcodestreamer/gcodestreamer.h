@@ -25,7 +25,6 @@ struct SendLine {
 class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySensor, public Component {
  public:
   GCodeStreamer(uint16_t port, uint8_t buffer_size) : server_(port), port_(port), buffer_size_(buffer_size) {}
-  ~GCodeStreamer() = default;
 
   void setup() override;
   void loop() override;
@@ -56,7 +55,7 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
 
   HighFrequencyLoopRequester high_freq_;
 
-  AsyncServer server_{0};
+  AsyncServer server_;
   AsyncClient *client_{nullptr};
   bool client_connected_{false};
   uint16_t port_;
@@ -89,7 +88,7 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   uint32_t maintenance_last_{0};
   uint16_t loops_{0};
 
-  char serial_line_[MAX_COMMAND_LENGTH + 1]{'\0'};
+  char serial_line_[MAX_COMMAND_LENGTH + 1]{};
   size_t serial_line_len_{0};
   uint32_t serial_line_start_{0};
   bool serial_line_overflow_{false};
