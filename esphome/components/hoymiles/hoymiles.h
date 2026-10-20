@@ -128,6 +128,13 @@ class HoymilesStats : public PollingComponent {
   void set_serial(uint64_t serial) { this->serial_ = serial; }
   void set_dtu_serial(uint64_t dtu_serial) { this->dtu_serial_ = dtu_serial; }
   void set_ce_pin(uint8_t pin) { this->ce_pin_ = pin; }
+  /// Wire the bus to these pins instead of the board defaults; -1 keeps a pin default.
+  void set_spi_pins(int8_t clk_pin, int8_t miso_pin, int8_t mosi_pin, int8_t cs_pin) {
+    this->spi_clk_pin_ = clk_pin;
+    this->spi_miso_pin_ = miso_pin;
+    this->spi_mosi_pin_ = mosi_pin;
+    this->spi_cs_pin_ = cs_pin;
+  }
   void set_irq_pin(InternalGPIOPin *pin) { this->irq_pin_ = pin; }
   /// Local clock: its epoch is sent to the inverter and its date change resets the daily maxima.
   void set_time(time::RealTimeClock *time) { this->time_ = time; }
@@ -169,8 +176,12 @@ class HoymilesStats : public PollingComponent {
   uint64_t serial_{0};
   uint64_t dtu_serial_{0};
   uint8_t model_{0};
-  uint8_t spi_host_{0};
+  uint8_t spi_host_{3};  // 2 = VSPI, 3 = HSPI in the Arduino core
   uint8_t ce_pin_{0};
+  int8_t spi_clk_pin_{-1};
+  int8_t spi_miso_pin_{-1};
+  int8_t spi_mosi_pin_{-1};
+  int8_t spi_cs_pin_{-1};
   InternalGPIOPin *irq_pin_{nullptr};
 
   const ByteAssign *assignment_{nullptr};

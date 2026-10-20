@@ -677,6 +677,9 @@ void HoymilesStats::publish_sensors_() {
 #if defined(USE_ARDUINO) && defined(USE_ESP32) && defined(USE_HOYMILES_RF24)
 bool HoymilesStats::init_radio_() {
   this->spi_ = std::make_unique<SPIClass>(this->spi_host_);
+  if (this->spi_clk_pin_ >= 0) {
+    this->spi_->begin(this->spi_clk_pin_, this->spi_miso_pin_, this->spi_mosi_pin_, this->spi_cs_pin_);
+  }
   this->radio_ = std::make_unique<RF24>(this->ce_pin_, this->spi_->pinSS());
   if (!this->radio_->begin(this->spi_.get())) {
     return false;
@@ -686,6 +689,7 @@ bool HoymilesStats::init_radio_() {
   this->radio_->setCRCLength(RF24_CRC_16);
   this->radio_->setAddressWidth(5);
   this->radio_->setRetries(0, 0);
+  this->radio_->setStatusFlags(RF24_RX_DR);
   if (!this->radio_->isChipConnected()) {
     return false;
   }

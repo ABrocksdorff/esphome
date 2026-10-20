@@ -4,9 +4,13 @@ import esphome.codegen as cg
 from esphome.components import sensor, time
 import esphome.config_validation as cv
 from esphome.const import (
+    CONF_CLK_PIN,
+    CONF_CS_PIN,
     CONF_ID,
     CONF_IRQ_PIN,
+    CONF_MISO_PIN,
     CONF_MODEL,
+    CONF_MOSI_PIN,
     CONF_TIME_ID,
     STATE_CLASS_MEASUREMENT,
     UNIT_AMPERE,
@@ -21,6 +25,7 @@ from esphome.core import CORE
 from esphome.pins import (
     CONF_NUMBER,
     gpio_input_pin_schema,
+    gpio_output_pin_schema,
     internal_gpio_input_pin_schema,
 )
 from esphome.types import ConfigType
@@ -123,13 +128,18 @@ CONFIG_SCHEMA = cv.All(
             cv.Required(CONF_SERIAL): cv.hex_uint64_t,
             cv.Required(CONF_DTU_SERIAL): cv.hex_uint64_t,
             cv.Required(CONF_MODEL): cv.enum(MODELS, upper=True, space="_"),
-            cv.Optional(CONF_SPI_HOST, default="spi2"): cv.enum(
+            # The numbers are the Arduino core's SPI host constants.
+            cv.Optional(CONF_SPI_HOST, default="hspi"): cv.enum(
                 {
-                    "spi2": 0,
-                    "spi3": 1,
+                    "vspi": 2,
+                    "hspi": 3,
                 },
                 lower=True,
             ),
+            cv.Optional(CONF_CLK_PIN): gpio_output_pin_schema,
+            cv.Optional(CONF_MISO_PIN): gpio_input_pin_schema,
+            cv.Optional(CONF_MOSI_PIN): gpio_output_pin_schema,
+            cv.Optional(CONF_CS_PIN): gpio_output_pin_schema,
             cv.Required(CONF_CE_PIN): gpio_input_pin_schema,
             cv.Optional(CONF_IRQ_PIN): internal_gpio_input_pin_schema,
             cv.GenerateID(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
@@ -141,6 +151,7 @@ CONFIG_SCHEMA = cv.All(
     .extend(cv.polling_component_schema("60s")),
     cv.only_on_esp32,
     cv.only_with_arduino,
+    cv.has_none_or_all_keys(CONF_CLK_PIN, CONF_MISO_PIN, CONF_MOSI_PIN, CONF_CS_PIN),
 )
 
 
@@ -153,6 +164,15 @@ async def to_code(config: ConfigType) -> None:
     )
     cg.add(var.set_dtu_serial(config[CONF_DTU_SERIAL]))
     cg.add(var.set_ce_pin(config[CONF_CE_PIN][CONF_NUMBER]))
+    if CONF_CLK_PIN in config:
+        cg.add(
+            var.set_spi_pins(
+                config[CONF_CLK_PIN][CONF_NUMBER],
+                config[CONF_MISO_PIN][CONF_NUMBER],
+                config[CONF_MOSI_PIN][CONF_NUMBER],
+                config[CONF_CS_PIN][CONF_NUMBER],
+            )
+        )
     await cg.add_pin(var.set_irq_pin, config.get(CONF_IRQ_PIN))
     await cg.add_variable(var.set_time, config[CONF_TIME_ID])
 
