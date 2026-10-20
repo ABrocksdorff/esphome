@@ -51,6 +51,31 @@ MODELS = {
 }
 
 
+# The two high bytes of an inverter serial name its model, matched as OpenDTU matches them:
+# one rule covers the whole production range of a family (high bits shifted, then masked),
+# the other the older single codes still in the field.
+SERIAL_PREFIX = {
+    "HM_1CH": (4, 0xFF, 0x12, (0x1022, 0x1121)),
+    "HM_2CH": (4, 0xFF, 0x14, (0x1042, 0x1141)),
+    "HM_4CH": (4, 0xFF, 0x16, (0x1062, 0x1161)),
+    "HERF_1CH": (0, 0xFFFF, 0x2841, ()),
+    "HERF_2CH": (0, 0xFFFF, 0x2821, ()),
+    "HERF_4CH": (0, 0xFFFF, 0x2801, ()),
+}
+
+
+def _check_serial_model(config: ConfigType) -> ConfigType:
+    """Reject a serial that cannot belong to the configured model."""
+    shift, mask, value, legacy = SERIAL_PREFIX[config[CONF_MODEL]]
+    high = (config[CONF_SERIAL] >> 32) & 0xFFFF
+    if ((high >> shift) & mask) != value and high not in legacy:
+        raise cv.Invalid(
+            f"serial {config[CONF_SERIAL]:#x} does not match model {config[CONF_MODEL]};"
+            " check the serial or the model"
+        )
+    return config
+
+
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -80,6 +105,7 @@ CONFIG_SCHEMA = cv.All(
     cv.only_on_esp32,
     cv.only_with_arduino,
     cv.has_none_or_all_keys(CONF_CLK_PIN, CONF_MISO_PIN, CONF_MOSI_PIN, CONF_CS_PIN),
+    _check_serial_model,
 )
 
 
