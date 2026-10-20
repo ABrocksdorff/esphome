@@ -90,7 +90,6 @@ enum class FieldId : uint8_t {
   FIELD_ID_EFF,
   FIELD_ID_Q,
   FIELD_ID_EVT_LOG,
-  FIELD_ID_IRR,
   FIELD_ID_UAC_1N,
   FIELD_ID_UAC_2N,
   FIELD_ID_UAC_3N,
@@ -111,7 +110,6 @@ enum class CalcId : uint8_t {
   CALC_ID_TOTAL_IAC,
   CALC_ID_MAX_TEMPERATURE,
   CALC_ID_MAX_PAC,
-  CALC_ID_CH_IRR,
 };
 
 struct ByteAssign {
@@ -293,7 +291,6 @@ class HoymilesStats : public PollingComponent {
   void convert_serial_to_packet_id_(uint8_t buffer[4], uint64_t serial) const;
   float calculate_(uint8_t calc_id, uint8_t arg);
   float get_channel_field_(ChannelType type, uint8_t channel, FieldId field);
-  float sum_channel_field_(ChannelType type, FieldId field) const;
   void publish_sensors_();
   bool is_complete_transaction_() const;
 };

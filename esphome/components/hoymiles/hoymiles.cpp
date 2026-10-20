@@ -43,7 +43,6 @@ static constexpr FieldId FLD_PF = FieldId::FIELD_ID_PF;
 static constexpr FieldId FLD_EFF = FieldId::FIELD_ID_EFF;
 static constexpr FieldId FLD_Q = FieldId::FIELD_ID_Q;
 static constexpr FieldId FLD_EVT_LOG = FieldId::FIELD_ID_EVT_LOG;
-static constexpr FieldId FLD_IRR = FieldId::FIELD_ID_IRR;
 static constexpr FieldId FLD_UAC_1N = FieldId::FIELD_ID_UAC_1N;
 static constexpr FieldId FLD_UAC_2N = FieldId::FIELD_ID_UAC_2N;
 static constexpr FieldId FLD_UAC_3N = FieldId::FIELD_ID_UAC_3N;
@@ -62,7 +61,6 @@ static constexpr uint16_t CALC_TOTAL_EFF = static_cast<uint16_t>(CalcId::CALC_ID
 static constexpr uint16_t CALC_TOTAL_IAC = static_cast<uint16_t>(CalcId::CALC_ID_TOTAL_IAC);
 static constexpr uint16_t CALC_MAX_TEMPERATURE = static_cast<uint16_t>(CalcId::CALC_ID_MAX_TEMPERATURE);
 static constexpr uint16_t CALC_MAX_PAC = static_cast<uint16_t>(CalcId::CALC_ID_MAX_PAC);
-static constexpr uint16_t CALC_CH_IRR = static_cast<uint16_t>(CalcId::CALC_ID_CH_IRR);
 
 static constexpr uint8_t TX_ART = 9;
 static constexpr uint8_t ARD[] = {
@@ -75,7 +73,6 @@ static constexpr ByteAssign HM_1CH_ASSIGN[] = {
     {6, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {12, 2, 1, TYPE_DC, CH0, FLD_YD, false},
     {8, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {14, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {22, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
     {18, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
@@ -99,13 +96,11 @@ static constexpr ByteAssign HM_2CH_ASSIGN[] = {
     {6, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {22, 2, 1, TYPE_DC, CH0, FLD_YD, false},
     {14, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {8, 2, 10, TYPE_DC, CH1, FLD_UDC, false},
     {10, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
     {12, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
     {24, 2, 1, TYPE_DC, CH1, FLD_YD, false},
     {18, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
-    {CALC_CH_IRR, CH1_NUM, CALC_MARKER, TYPE_DC, CH1, FLD_IRR, false},
     {26, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {34, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
     {30, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
@@ -129,25 +124,21 @@ static constexpr ByteAssign HM_4CH_ASSIGN[] = {
     {8, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {20, 2, 1, TYPE_DC, CH0, FLD_YD, false},
     {12, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {CALC_CH_UDC, CH0_NUM, CALC_MARKER, TYPE_DC, CH1, FLD_UDC, false},
     {6, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
     {10, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
     {22, 2, 1, TYPE_DC, CH1, FLD_YD, false},
     {16, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
-    {CALC_CH_IRR, CH1_NUM, CALC_MARKER, TYPE_DC, CH1, FLD_IRR, false},
     {24, 2, 10, TYPE_DC, CH2, FLD_UDC, false},
     {26, 2, 100, TYPE_DC, CH2, FLD_IDC, false},
     {30, 2, 10, TYPE_DC, CH2, FLD_PDC, false},
     {42, 2, 1, TYPE_DC, CH2, FLD_YD, false},
     {34, 4, 1000, TYPE_DC, CH2, FLD_YT, false},
-    {CALC_CH_IRR, CH2_NUM, CALC_MARKER, TYPE_DC, CH2, FLD_IRR, false},
     {CALC_CH_UDC, CH2_NUM, CALC_MARKER, TYPE_DC, CH3, FLD_UDC, false},
     {28, 2, 100, TYPE_DC, CH3, FLD_IDC, false},
     {32, 2, 10, TYPE_DC, CH3, FLD_PDC, false},
     {44, 2, 1, TYPE_DC, CH3, FLD_YD, false},
     {38, 4, 1000, TYPE_DC, CH3, FLD_YT, false},
-    {CALC_CH_IRR, CH3_NUM, CALC_MARKER, TYPE_DC, CH3, FLD_IRR, false},
     {46, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {54, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
     {50, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
@@ -171,7 +162,6 @@ static constexpr ByteAssign HMS_1CH_ASSIGN[] = {
     {6, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {12, 2, 1, TYPE_DC, CH0, FLD_YD, false},
     {8, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {14, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {22, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
     {18, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
@@ -195,7 +185,6 @@ static constexpr ByteAssign HMS_1CHV2_ASSIGN[] = {
     {10, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {22, 2, 1, TYPE_DC, CH0, FLD_YD, false},
     {14, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {26, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {34, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
     {30, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
@@ -219,13 +208,11 @@ static constexpr ByteAssign HMS_2CH_ASSIGN[] = {
     {10, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {14, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
     {22, 2, 1, TYPE_DC, CH0, FLD_YD, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {4, 2, 10, TYPE_DC, CH1, FLD_UDC, false},
     {8, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
     {12, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
     {18, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
     {24, 2, 1, TYPE_DC, CH1, FLD_YD, false},
-    {CALC_CH_IRR, CH1_NUM, CALC_MARKER, TYPE_DC, CH1, FLD_IRR, false},
     {26, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {34, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
     {30, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
@@ -249,25 +236,21 @@ static constexpr ByteAssign HMS_4CH_ASSIGN[] = {
     {10, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {22, 2, 1, TYPE_DC, CH0, FLD_YD, false},
     {14, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {4, 2, 10, TYPE_DC, CH1, FLD_UDC, false},
     {8, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
     {12, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
     {24, 2, 1, TYPE_DC, CH1, FLD_YD, false},
     {18, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
-    {CALC_CH_IRR, CH1_NUM, CALC_MARKER, TYPE_DC, CH1, FLD_IRR, false},
     {26, 2, 10, TYPE_DC, CH2, FLD_UDC, false},
     {30, 2, 100, TYPE_DC, CH2, FLD_IDC, false},
     {34, 2, 10, TYPE_DC, CH2, FLD_PDC, false},
     {46, 2, 1, TYPE_DC, CH2, FLD_YD, false},
     {38, 4, 1000, TYPE_DC, CH2, FLD_YT, false},
-    {CALC_CH_IRR, CH2_NUM, CALC_MARKER, TYPE_DC, CH2, FLD_IRR, false},
     {28, 2, 10, TYPE_DC, CH3, FLD_UDC, false},
     {32, 2, 100, TYPE_DC, CH3, FLD_IDC, false},
     {36, 2, 10, TYPE_DC, CH3, FLD_PDC, false},
     {48, 2, 1, TYPE_DC, CH3, FLD_YD, false},
     {42, 4, 1000, TYPE_DC, CH3, FLD_YT, false},
-    {CALC_CH_IRR, CH3_NUM, CALC_MARKER, TYPE_DC, CH3, FLD_IRR, false},
     {50, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {58, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
     {54, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
@@ -291,7 +274,6 @@ static constexpr ByteAssign HERF_1CH_ASSIGN[] = {
     {10, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {22, 2, 1, TYPE_DC, CH0, FLD_YD, false},
     {14, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {26, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {34, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
     {30, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
@@ -315,13 +297,11 @@ static constexpr ByteAssign HERF_2CH_ASSIGN[] = {
     {10, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {22, 2, 1, TYPE_DC, CH0, FLD_YD, false},
     {14, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {4, 2, 10, TYPE_DC, CH1, FLD_UDC, false},
     {8, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
     {12, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
     {24, 2, 1, TYPE_DC, CH1, FLD_YD, false},
     {18, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
-    {CALC_CH_IRR, CH1_NUM, CALC_MARKER, TYPE_DC, CH1, FLD_IRR, false},
     {26, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {34, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
     {30, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
@@ -345,25 +325,21 @@ static constexpr ByteAssign HMT_4CH_ASSIGN[] = {
     {8, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {12, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
     {20, 2, 1, TYPE_DC, CH0, FLD_YD, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {2, 2, 10, TYPE_DC, CH1, FLD_UDC, false},
     {6, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
     {10, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
     {16, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
     {22, 2, 1, TYPE_DC, CH1, FLD_YD, false},
-    {CALC_CH_IRR, CH1_NUM, CALC_MARKER, TYPE_DC, CH1, FLD_IRR, false},
     {24, 2, 10, TYPE_DC, CH2, FLD_UDC, false},
     {26, 2, 100, TYPE_DC, CH2, FLD_IDC, false},
     {30, 2, 10, TYPE_DC, CH2, FLD_PDC, false},
     {34, 4, 1000, TYPE_DC, CH2, FLD_YT, false},
     {42, 2, 1, TYPE_DC, CH2, FLD_YD, false},
-    {CALC_CH_IRR, CH2_NUM, CALC_MARKER, TYPE_DC, CH2, FLD_IRR, false},
     {24, 2, 10, TYPE_DC, CH3, FLD_UDC, false},
     {28, 2, 100, TYPE_DC, CH3, FLD_IDC, false},
     {32, 2, 10, TYPE_DC, CH3, FLD_PDC, false},
     {38, 4, 1000, TYPE_DC, CH3, FLD_YT, false},
     {44, 2, 1, TYPE_DC, CH3, FLD_YD, false},
-    {CALC_CH_IRR, CH3_NUM, CALC_MARKER, TYPE_DC, CH3, FLD_IRR, false},
     {74, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {68, 2, 10, TYPE_AC, CH0, FLD_UAC_1N, false},
     {70, 2, 10, TYPE_AC, CH0, FLD_UAC_2N, false},
@@ -396,37 +372,31 @@ static constexpr ByteAssign HMT_6CH_ASSIGN[] = {
     {8, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
     {12, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
     {20, 2, 1, TYPE_DC, CH0, FLD_YD, false},
-    {CALC_CH_IRR, CH0_NUM, CALC_MARKER, TYPE_DC, CH0, FLD_IRR, false},
     {2, 2, 10, TYPE_DC, CH1, FLD_UDC, false},
     {6, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
     {10, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
     {16, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
     {22, 2, 1, TYPE_DC, CH1, FLD_YD, false},
-    {CALC_CH_IRR, CH1_NUM, CALC_MARKER, TYPE_DC, CH1, FLD_IRR, false},
     {24, 2, 10, TYPE_DC, CH2, FLD_UDC, false},
     {26, 2, 100, TYPE_DC, CH2, FLD_IDC, false},
     {30, 2, 10, TYPE_DC, CH2, FLD_PDC, false},
     {34, 4, 1000, TYPE_DC, CH2, FLD_YT, false},
     {42, 2, 1, TYPE_DC, CH2, FLD_YD, false},
-    {CALC_CH_IRR, CH2_NUM, CALC_MARKER, TYPE_DC, CH2, FLD_IRR, false},
     {24, 2, 10, TYPE_DC, CH3, FLD_UDC, false},
     {28, 2, 100, TYPE_DC, CH3, FLD_IDC, false},
     {32, 2, 10, TYPE_DC, CH3, FLD_PDC, false},
     {38, 4, 1000, TYPE_DC, CH3, FLD_YT, false},
     {44, 2, 1, TYPE_DC, CH3, FLD_YD, false},
-    {CALC_CH_IRR, CH3_NUM, CALC_MARKER, TYPE_DC, CH3, FLD_IRR, false},
     {46, 2, 10, TYPE_DC, CH4, FLD_UDC, false},
     {48, 2, 100, TYPE_DC, CH4, FLD_IDC, false},
     {52, 2, 10, TYPE_DC, CH4, FLD_PDC, false},
     {56, 4, 1000, TYPE_DC, CH4, FLD_YT, false},
     {64, 2, 1, TYPE_DC, CH4, FLD_YD, false},
-    {CALC_CH_IRR, CH4_NUM, CALC_MARKER, TYPE_DC, CH4, FLD_IRR, false},
     {46, 2, 10, TYPE_DC, CH5, FLD_UDC, false},
     {50, 2, 100, TYPE_DC, CH5, FLD_IDC, false},
     {54, 2, 10, TYPE_DC, CH5, FLD_PDC, false},
     {60, 4, 1000, TYPE_DC, CH5, FLD_YT, false},
     {66, 2, 1, TYPE_DC, CH5, FLD_YD, false},
-    {CALC_CH_IRR, CH5_NUM, CALC_MARKER, TYPE_DC, CH5, FLD_IRR, false},
     {74, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
     {68, 2, 10, TYPE_AC, CH0, FLD_UAC_1N, false},
     {70, 2, 10, TYPE_AC, CH0, FLD_UAC_2N, false},
@@ -568,7 +538,7 @@ HoymilesStats::HoymilesStats(uint64_t serial, uint8_t model, uint8_t spi_host)
 void HoymilesStats::setup() {
   this->assign_model_();
   if (this->assignment_ == nullptr) {
-    this->mark_failed();
+    this->mark_failed(LOG_STR("Unknown model"));
     return;
   }
 #if defined(USE_ARDUINO) && defined(USE_ESP32) && defined(USE_HOYMILES_RF24)
@@ -605,13 +575,18 @@ void HoymilesStats::loop() {
 #if defined(USE_ARDUINO) && defined(USE_ESP32) && defined(USE_HOYMILES_RF24)
   PollingComponent::loop();
   if (this->radio_ok_) {
-    if (this->irq_pin_ == nullptr || this->packet_received_) {
+    const bool drained = this->irq_pin_ == nullptr || this->packet_received_;
+    if (drained) {
       this->process_radio_packets_();
       this->packet_received_ = false;
     }
     this->switch_rx_channel_(false);
     const uint32_t now = App.get_loop_component_start_time();
-    if (this->busy_ && static_cast<int32_t>(now - this->busy_until_ms_) >= 0) {
+    const bool expired = this->busy_ && static_cast<int32_t>(now - this->busy_until_ms_) >= 0;
+    // Once every fragment of the response is buffered and the radio queue is drained, waiting
+    // out the receive window only adds latency. The timeout still covers partial responses.
+    const bool complete = this->busy_ && drained && this->is_complete_transaction_();
+    if (expired || complete) {
       this->handle_timeout_();
     }
   }
