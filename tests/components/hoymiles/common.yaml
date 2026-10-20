@@ -23,14 +23,17 @@ hoymiles:
   cs_pin: 15
   irq_pin:
     number: 20
-  time_id: sntp_time
-  dc_voltage0:
-    name: DC Voltage
-  dc_power0:
-    name: DC Power
-  ac_power:
-    name: AC Power
-  ac_max_daily_power:
-    name: AC Max Daily Power
-  inv_max_temperature:
-    name: Inverter Max Temperature
+
+sensor:
+  - platform: hoymiles
+    hoymiles_id: hoy1
+    dc_voltage0:
+      name: DC Voltage
+    dc_power0:
+      name: DC Power
+    ac_power:
+      name: AC Power
+    ac_max_daily_power:
+      name: AC Max Daily Power
+    inv_max_temperature:
+      name: Inverter Max Temperature
