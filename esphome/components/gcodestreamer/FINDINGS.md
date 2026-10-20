@@ -1,6 +1,6 @@
 # GCodeStreamer — deferred findings
 
-Audit snapshot on branch `agent-gcodestreamer` (tip `c917ba3d1`).
+Audit snapshot on branch `agent-gcodestreamer` (tip `8c15d1374`).
 Issues found during review but deliberately left open, grouped by
 severity. Kept here so a future pass can pick them up without redoing
 the whole audit. Fixed items are not listed.
@@ -92,6 +92,12 @@ sessions do not re-flag these:
   line; shared `end_serial_line()` helper.
 - Primary disconnect callback deletes the `AsyncClient` and nulls
   `client_` synchronously, closing the same-tick reconnect race.
+- Loop's `connecting_flag_` / `disconnecting_flag_` handling split into
+  two independent `if` blocks with disconnect processed first, and the
+  redundant `delete this->client_` removed from the loop branch. A
+  same-tick reconnect (A disconnects, B adopts before loop runs) had
+  previously hit use-after-free: connect branch skipped the disconnect
+  flag via `else if`, and the next pass deleted B's AsyncClient.
 - README: character limit corrected from 80 to 95, `network:` example
   replaced with `wifi:`, RX buffer sizing described, both TCP failure
   modes and the serial overflow warning documented. `;EXIT` / `;NOEXIT`
