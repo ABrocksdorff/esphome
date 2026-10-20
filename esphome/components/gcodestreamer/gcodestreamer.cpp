@@ -268,8 +268,7 @@ void GCodeStreamer::run_debug_() {
              " rt %" PRIu32 "\n",
              App.get_loop_component_start_time(), this->rx_len_, this->queue_count_,
              static_cast<uint32_t>(ESP.getFreeHeap()),  // NOLINT(readability-static-accessed-through-instance)
-             this->line_number_, this->loops_, this->last_recv_serial_, this->last_send_serial_,
-             this->last_recv_tcp_);
+             this->line_number_, this->loops_, this->last_recv_serial_, this->last_send_serial_, this->last_recv_tcp_);
     this->client_->write(to_send);
   }
   this->loops_ = 0;
