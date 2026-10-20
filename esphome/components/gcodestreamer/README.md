@@ -34,8 +34,15 @@ gcodestreamer:
 - `port` (integer, default `1212`): TCP port the component listens on.
   The Octoprint-style default is 1212 (as used by `pnwcs` plugins).
 - `buffer_size` (integer, 16..64, default `16`): Number of queued send lines
-  (send queue capacity). One command line is at most 95 characters; the queue
-  memory is fixed and allocated at startup.
+  (send queue capacity). One command line is at most 95 characters; both the
+  send queue and the TCP receive buffer are sized from this value and
+  allocated at startup. Heap cost is `2 * buffer_size * 96` bytes:
+  roughly 3 KB at 16 (default), 6 KB at 32, and 12 KB at the maximum of 64.
+  An active TCP connection costs an additional 3-5 KB of heap for
+  `AsyncClient` socket buffers. On ESP8266, a free heap of ~20 KB is
+  typical when `api`, `ota` and `mdns` are also enabled, and ~10 KB when
+  `web_server` is active; leave headroom for the rest of the firmware
+  before picking a value near the top of the range.
 
 ## Usage
 
@@ -69,8 +76,10 @@ Lines starting with `;` are interpreted as control commands, not GCode:
 ## Implementation notes
 
 - No heap allocation after `setup()`: the send queue is a fixed ring of
-  `buffer_size` slots, and incoming data is staged in a fixed buffer
-  sized `buffer_size * 96` bytes.
+  `buffer_size` slots, and incoming data is staged in a separate fixed
+  buffer of `buffer_size * 96` bytes. Together they cost
+  `2 * buffer_size * 96` bytes of heap at runtime (see "Optional
+  variables and internals" above).
 - A TCP line longer than 95 characters is dropped with a `Line too long`
   warning; if the entire RX buffer fills with no newline, a separate
   `RX buffer full` warning fires.
