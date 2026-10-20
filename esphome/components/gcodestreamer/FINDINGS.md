@@ -1,6 +1,6 @@
 # GCodeStreamer — deferred findings
 
-Audit snapshot on branch `agent-gcodestreamer` (tip `8c15d1374`).
+Audit snapshot on branch `agent-gcodestreamer` (tip `cef64497d`).
 Issues found during review but deliberately left open, grouped by
 severity. Kept here so a future pass can pick them up without redoing
 the whole audit. Fixed items are not listed.
@@ -98,6 +98,11 @@ sessions do not re-flag these:
   same-tick reconnect (A disconnects, B adopts before loop runs) had
   previously hit use-after-free: connect branch skipped the disconnect
   flag via `else if`, and the next pass deleted B's AsyncClient.
+- TCP flow control restored via `client->ackLater()` in onData and
+  `client_->ack(consumed)` in `process_tcp_buffer_` after each line is
+  consumed from `rx_buf_`. The modernization had dropped this pair, so
+  ESPAsyncTCP auto-ACKed everything; a batch sender could then blow
+  past `rx_capacity_` and get closed instead of being TCP-throttled.
 - README: character limit corrected from 80 to 95, `network:` example
   replaced with `wifi:`, RX buffer sizing described, both TCP failure
   modes and the serial overflow warning documented. `;EXIT` / `;NOEXIT`
