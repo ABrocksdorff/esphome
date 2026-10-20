@@ -1,0 +1,14 @@
+# Exercises the upper buffer_size bound together with an explicit id and
+# name, and a low port number.
+packages:
+  uart: !include ../../test_build_components/common/uart/esp8266-ard.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+gcodestreamer:
+  id: gcs_max
+  name: Max Buffer Relay
+  port: 20
+  buffer_size: 64
