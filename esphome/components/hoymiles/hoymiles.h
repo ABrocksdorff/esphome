@@ -128,6 +128,8 @@ class HoymilesStats : public PollingComponent {
   void set_serial(uint64_t serial) { this->serial_ = serial; }
   void set_dtu_serial(uint64_t dtu_serial) { this->dtu_serial_ = dtu_serial; }
   void set_ce_pin(uint8_t pin) { this->ce_pin_ = pin; }
+  /// Transmit power of the nRF24L01, one of the RF24 library's levels.
+  void set_pa_level(uint8_t level) { this->pa_level_ = level; }
   /// Wire the bus to these pins instead of the board defaults; -1 keeps a pin default.
   void set_spi_pins(int8_t clk_pin, int8_t miso_pin, int8_t mosi_pin, int8_t cs_pin) {
     this->spi_clk_pin_ = clk_pin;
@@ -178,6 +180,7 @@ class HoymilesStats : public PollingComponent {
   uint8_t model_{0};
   uint8_t spi_host_{3};  // 2 = VSPI, 3 = HSPI in the Arduino core
   uint8_t ce_pin_{0};
+  uint8_t pa_level_{0};
   int8_t spi_clk_pin_{-1};
   int8_t spi_miso_pin_{-1};
   int8_t spi_mosi_pin_{-1};

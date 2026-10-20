@@ -30,6 +30,7 @@ CONF_SERIAL = "serial"
 CONF_DTU_SERIAL = "dtu_serial"
 CONF_SPI_HOST = "spi_host"
 CONF_CE_PIN = "ce_pin"
+CONF_PA_LEVEL = "pa_level"
 
 # Must match MAX_DC_CHANNELS in hoymiles.h: the largest supported inverter has four inputs.
 MAX_DC_CHANNELS = 4
@@ -96,6 +97,15 @@ CONFIG_SCHEMA = cv.All(
             cv.Optional(CONF_MOSI_PIN): gpio_output_pin_schema,
             cv.Optional(CONF_CS_PIN): gpio_output_pin_schema,
             cv.Required(CONF_CE_PIN): gpio_input_pin_schema,
+            cv.Optional(CONF_PA_LEVEL, default="min"): cv.enum(
+                {
+                    "min": 0,
+                    "low": 1,
+                    "mid": 2,
+                    "max": 3,
+                },
+                lower=True,
+            ),
             cv.Optional(CONF_IRQ_PIN): internal_gpio_input_pin_schema,
             cv.GenerateID(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
         }
@@ -118,6 +128,7 @@ async def to_code(config: ConfigType) -> None:
     )
     cg.add(var.set_dtu_serial(config[CONF_DTU_SERIAL]))
     cg.add(var.set_ce_pin(config[CONF_CE_PIN][CONF_NUMBER]))
+    cg.add(var.set_pa_level(config[CONF_PA_LEVEL]))
     if CONF_CLK_PIN in config:
         cg.add(
             var.set_spi_pins(

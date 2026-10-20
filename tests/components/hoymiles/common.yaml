@@ -21,6 +21,7 @@ hoymiles:
   miso_pin: 12
   mosi_pin: 13
   cs_pin: 15
+  pa_level: low
   irq_pin:
     number: 20
 

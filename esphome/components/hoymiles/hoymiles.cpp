@@ -690,6 +690,7 @@ bool HoymilesStats::init_radio_() {
   this->radio_->setAddressWidth(5);
   this->radio_->setRetries(0, 0);
   this->radio_->setStatusFlags(RF24_RX_DR);
+  this->radio_->setPALevel(static_cast<rf24_pa_dbm_e>(this->pa_level_));
   if (!this->radio_->isChipConnected()) {
     return false;
   }
