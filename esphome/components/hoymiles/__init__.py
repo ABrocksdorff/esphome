@@ -1,5 +1,3 @@
-import logging
-
 import esphome.codegen as cg
 from esphome.components import sensor, time
 import esphome.config_validation as cv
@@ -30,8 +28,6 @@ CODEOWNERS = ["@esphome/core"]
 DOMAIN = "hoymiles"
 MULTI_CONF = True
 
-_LOGGER = logging.getLogger(__name__)
-
 CONF_SERIAL = "serial"
 CONF_DTU_SERIAL = "dtu_serial"
 CONF_SPI_HOST = "spi_host"
@@ -47,8 +43,6 @@ CONF_AC_REACTIVE_POWER = "ac_reactive_power"
 CONF_INV_TEMPERATURE = "inv_temperature"
 CONF_INV_MAX_TEMPERATURE = "inv_max_temperature"
 CONF_INV_EFFICIENCY = "inv_efficiency"
-
-DAILY_MAXIMA_KEYS = (CONF_AC_MAX_DAILY_POWER, CONF_INV_MAX_TEMPERATURE)
 
 hoymiles_ns = cg.esphome_ns.namespace("hoymiles")
 HoymilesStats = hoymiles_ns.class_("HoymilesStats", cg.PollingComponent)
@@ -121,19 +115,6 @@ DC_SENSOR_SCHEMA.update(
 )
 
 
-def _warn_without_time_source(config: ConfigType) -> ConfigType:
-    """Tell the user that the daily maxima cannot roll over at midnight without a time source."""
-    if CONF_TIME_ID in config:
-        return config
-    if maxima := [key for key in DAILY_MAXIMA_KEYS if key in config]:
-        _LOGGER.warning(
-            "In 'hoymiles': %s need a 'time_id' pointing at a 'time:' component to reset at "
-            "midnight; without one they keep rising until the device reboots",
-            ", ".join(f"'{key}'" for key in maxima),
-        )
-    return config
-
-
 CONFIG_SCHEMA = cv.All(
     cv.Schema(
         {
@@ -150,7 +131,7 @@ CONFIG_SCHEMA = cv.All(
             ),
             cv.Required(CONF_CE_PIN): gpio_input_pin_schema,
             cv.Optional(CONF_IRQ_PIN): internal_gpio_input_pin_schema,
-            cv.Optional(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
+            cv.GenerateID(CONF_TIME_ID): cv.use_id(time.RealTimeClock),
             **SCALAR_SCHEMA,
             **DC_SENSOR_SCHEMA,
         }
@@ -159,7 +140,6 @@ CONFIG_SCHEMA = cv.All(
     .extend(cv.polling_component_schema("60s")),
     cv.only_on_esp32,
     cv.only_with_arduino,
-    _warn_without_time_source,
 )
 
 
@@ -173,7 +153,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_dtu_serial(config[CONF_DTU_SERIAL]))
     cg.add(var.set_ce_pin(config[CONF_CE_PIN][CONF_NUMBER]))
     await cg.add_pin(var.set_irq_pin, config.get(CONF_IRQ_PIN))
-    await cg.add_variable(var.set_time, config.get(CONF_TIME_ID))
+    await cg.add_variable(var.set_time, config[CONF_TIME_ID])
 
     sensors = sensor.sub_sensors(config)
     await sensors(CONF_AC_VOLTAGE, var.set_ac_voltage)

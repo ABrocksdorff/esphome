@@ -584,9 +584,17 @@ void HoymilesStats::setup() {
 
 void HoymilesStats::update() {
 #if defined(USE_ARDUINO) && defined(USE_ESP32) && defined(USE_HOYMILES_RF24)
-  if (this->radio_ok_ && !this->busy_) {
-    this->request_stats_();
+  if (!this->radio_ok_ || this->busy_) {
+    return;
   }
+  // The inverter sets its own clock from the timestamp in the request, so asking it before
+  // this device has a synced clock would reset the inverter to 1970 and spoil its day counts.
+  if (!this->time_->now().is_valid()) {
+    this->status_set_warning(LOG_STR("Clock not set"));
+    return;
+  }
+  this->status_clear_warning();
+  this->request_stats_(this->time_->timestamp_now());
 #endif
 }
 
@@ -725,7 +733,7 @@ bool HoymilesStats::is_complete_transaction_() const {
 void HoymilesStats::handle_timeout_() {
   if (this->fragment_last_id_ == 0) {
     if (this->resend_count_++ < MAX_RESEND_COUNT) {
-      this->request_stats_();
+      this->request_stats_(this->time_->timestamp_now());
       return;
     }
     this->resend_count_ = 0;
@@ -872,15 +880,8 @@ float HoymilesStats::calculate_(uint8_t calc_id, uint8_t arg) {
   }
 }
 
-#ifdef USE_TIME
 void HoymilesStats::reset_daily_maxes_() {
-  if (this->time_ == nullptr) {
-    return;
-  }
   const ESPTime now = this->time_->now();
-  if (!now.is_valid()) {
-    return;
-  }
   const int32_t date = now.year * 10000 + now.month * 100 + now.day_of_month;
   if (date == this->date_key_) {
     return;
@@ -889,15 +890,12 @@ void HoymilesStats::reset_daily_maxes_() {
   this->max_temperature_ = 0.0f;
   this->max_daily_power_ = 0.0f;
 }
-#endif
 
 void HoymilesStats::publish_sensors_() {
   if (!this->stats_valid_) {
     return;
   }
-#ifdef USE_TIME
   this->reset_daily_maxes_();
-#endif
   for (uint8_t i = 0; i < this->dc_channel_count_; ++i) {
     if (this->dc_voltage_sensors_[i] != nullptr) {
       this->dc_voltage_sensors_[i]->publish_state(this->get_channel_field_(TYPE_DC, i, FLD_UDC));
@@ -1022,7 +1020,7 @@ uint8_t HoymilesStats::get_ard_(uint8_t payload_size) {
   return ARD[idx];
 }
 
-void HoymilesStats::request_stats_() {
+void HoymilesStats::request_stats_(time_t now) {
   uint8_t payload[STATS_PAYLOAD_SIZE]{};
   payload[0] = STATS_REQUEST_CMD;
   payload[9] = 0x80;
@@ -1034,11 +1032,10 @@ void HoymilesStats::request_stats_() {
   this->convert_serial_to_packet_id_(source, this->dtu_serial_);
   std::memcpy(&payload[1], target, 4);
   std::memcpy(&payload[5], source, 4);
-  const uint32_t seconds = App.get_loop_component_start_time() / 1000;
-  payload[12] = static_cast<uint8_t>(seconds >> 24);
-  payload[13] = static_cast<uint8_t>(seconds >> 16);
-  payload[14] = static_cast<uint8_t>(seconds >> 8);
-  payload[15] = static_cast<uint8_t>(seconds);
+  payload[12] = static_cast<uint8_t>(now >> 24);
+  payload[13] = static_cast<uint8_t>(now >> 16);
+  payload[14] = static_cast<uint8_t>(now >> 8);
+  payload[15] = static_cast<uint8_t>(now);
   const uint16_t crc = crc16(payload + 10, 14, 0xffff, 0xa001);
   payload[24] = static_cast<uint8_t>(crc >> 8);
   payload[25] = static_cast<uint8_t>(crc);

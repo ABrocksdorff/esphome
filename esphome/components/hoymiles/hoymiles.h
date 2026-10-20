@@ -8,15 +8,15 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/components/sensor/sensor.h"
-#ifdef USE_TIME
 #include "esphome/components/time/real_time_clock.h"
-#endif
+#include "esphome/core/time.h"
 
 #include <array>
 #include <cmath>
 #include <cinttypes>
 #include <cstdint>
 #include <cstring>
+#include <ctime>
 #include <limits>
 #include <memory>
 
@@ -137,10 +137,8 @@ class HoymilesStats : public PollingComponent {
   void set_dtu_serial(uint64_t dtu_serial) { this->dtu_serial_ = dtu_serial; }
   void set_ce_pin(uint8_t pin) { this->ce_pin_ = pin; }
   void set_irq_pin(InternalGPIOPin *pin) { this->irq_pin_ = pin; }
-#ifdef USE_TIME
-  /// The local time source whose date change resets the daily maxima at midnight.
+  /// Local clock: its epoch is sent to the inverter and its date change resets the daily maxima.
   void set_time(time::RealTimeClock *time) { this->time_ = time; }
-#endif
 
   void set_dc_voltage(uint8_t channel, sensor::Sensor *value) {
     this->set_dc_sensor_(this->dc_voltage_sensors_, channel, value);
@@ -263,11 +261,9 @@ class HoymilesStats : public PollingComponent {
   float max_temperature_{0.0f};
   float max_daily_power_{0.0f};
 
-#ifdef USE_TIME
   void reset_daily_maxes_();
   time::RealTimeClock *time_{nullptr};
   int32_t date_key_{0};
-#endif
 
   static void intr(HoymilesStats *arg) { arg->packet_received_ = true; }
 
@@ -279,7 +275,7 @@ class HoymilesStats : public PollingComponent {
   void open_reading_pipe_();
   void open_writing_pipe_(uint64_t serial);
   bool send_payload_(const uint8_t *payload, uint8_t len, uint64_t target_serial, uint32_t timeout_ms);
-  void request_stats_();
+  void request_stats_(time_t now);
   void request_frame_(uint8_t frame_no);
   void switch_rx_channel_(bool immediately);
   uint8_t get_tx_next_channel_();
