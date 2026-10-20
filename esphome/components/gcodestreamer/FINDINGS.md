@@ -1,13 +1,13 @@
 # GCodeStreamer — deferred findings
 
-Audit snapshot on branch `agent-gcodestreamer` (tip `c2854677d`).
+Audit snapshot on branch `agent-gcodestreamer` (tip `c917ba3d1`).
 Issues found during review but deliberately left open, grouped by
 severity. Kept here so a future pass can pick them up without redoing
 the whole audit. Fixed items are not listed.
 
 ## Deferred design calls (real trade-offs, not bugs)
 
-1. **`run_maintenance` gated in `loop()`** — `gcodestreamer.cpp:127` uses
+1. **`run_maintenance` gated in `loop()`** — `gcodestreamer.cpp:131` uses
    `if (now - maintenance_last_ >= TEN_SECONDS_MS)`. Per AGENTS.md, gates
    at 500 ms and above should use `set_interval`. 10 s and 5 s (debug)
    both qualify. Win: skip one compare + one subtract per loop pass;
@@ -15,7 +15,7 @@ the whole audit. Fixed items are not listed.
    because it interacts with `high_freq_.start()`/`stop()` timing and
    is only a small size win.
 
-2. **`rx_buf_` sizing coupled to `buffer_size`** — `gcodestreamer.cpp:87`
+2. **`rx_buf_` sizing coupled to `buffer_size`** — `gcodestreamer.cpp:91`
    sizes RX memory as `buffer_size * (MAX_COMMAND_LENGTH + 1)` bytes.
    At the maximum config (64 lines, 96-byte lines) that's 6.1 KB heap
    alongside the 6.1 KB queue — about 12 KB total on an ESP8266 whose
@@ -25,26 +25,26 @@ the whole audit. Fixed items are not listed.
    but the queue is not. Not applied because it risks regressing
    existing users who send bursts.
 
-3. **`M117` swallow** — `gcodestreamer.cpp:357`. Deliberate
+3. **`M117` swallow** — `gcodestreamer.cpp:380`. Deliberate
    workaround for Octoprint-style LCD-status lines; the workaround is
    already documented in the README. Not revisited.
 
 ## Cosmetic cleanups (no functional impact)
 
-4. **Redundant in-class initializer** — `gcodestreamer.h:58`:
+4. **Redundant in-class initializer** — `gcodestreamer.h:59`:
    `AsyncServer server_{0};` is overridden in the constructor's member
-   init list on line 27 for every construction path. Remove the `{0}`.
+   init list for every construction path. Remove the `{0}`.
 
 5. **Redundant destructor** — `gcodestreamer.h:28`: `~GCodeStreamer() =
    default;` matches the compiler-generated destructor. Remove.
 
-6. **`serial_line_[MAX_COMMAND_LENGTH + 1]{'\0'}`** — `gcodestreamer.h:90`.
+6. **`serial_line_[MAX_COMMAND_LENGTH + 1]{'\0'}`** — `gcodestreamer.h:92`.
    The `{'\0'}` sets index 0 to NUL; the remaining bytes are already
    value-initialized to zero. `{}` would express the same intent.
    Cosmetic only; current form is not wrong.
 
-7. **`loops_` uint16_t wrap** — `gcodestreamer.h:88` /
-   `gcodestreamer.cpp:133`. Only used inside `run_debug` output, so
+7. **`loops_` uint16_t wrap** — `gcodestreamer.h:90` incremented at
+   `gcodestreamer.cpp:101`. Only used inside `run_debug` output, so
    wrap-around at 65536 loops (~17 minutes at the default 16 ms tick,
    less with `high_freq_`) is not user-visible unless `;DEBUG` is
    enabled. Widen to `uint32_t` if the debug counter ever looks wrong.
@@ -60,13 +60,15 @@ the whole audit. Fixed items are not listed.
 
 ## Intentional design choices (do not "fix")
 
-9. **`;EXIT` ignores `no_exit_flag_`** — `gcodestreamer.cpp:338`.
+9. **`;EXIT` ignores `no_exit_flag_`** — `gcodestreamer.cpp:361`.
    Explicit user disconnect should always work; `no_exit_flag_` only
    suppresses the auto-close in `run_maintenance`.
 
-10. **`millis()` in the `onData` callback** — `gcodestreamer.cpp:66`.
+10. **`millis()` in the `onData` callback** — `gcodestreamer.cpp:70`.
    Correct: callbacks run outside loop ticks and there is no cached
-   timestamp to use. Sub-tick resolution is desirable here.
+   timestamp to use. Sub-tick resolution is desirable here. `millis()`
+   also appears in `setup()` at `gcodestreamer.cpp:96` which is fine —
+   setup runs once and there is no cached tick.
 
 ## Reference — audit coverage (already fixed)
 
@@ -92,4 +94,6 @@ sessions do not re-flag these:
   `client_` synchronously, closing the same-tick reconnect race.
 - README: character limit corrected from 80 to 95, `network:` example
   replaced with `wifi:`, RX buffer sizing described, both TCP failure
-  modes and the serial overflow warning documented.
+  modes and the serial overflow warning documented. `;EXIT` / `;NOEXIT`
+  split into two table rows (they are not a toggle pair). Article typo
+  `an 3D-printer` → `a 3D-printer`.
