@@ -872,10 +872,32 @@ float HoymilesStats::calculate_(uint8_t calc_id, uint8_t arg) {
   }
 }
 
+#ifdef USE_TIME
+void HoymilesStats::reset_daily_maxes_() {
+  if (this->time_ == nullptr) {
+    return;
+  }
+  const ESPTime now = this->time_->now();
+  if (!now.is_valid()) {
+    return;
+  }
+  const int32_t date = now.year * 10000 + now.month * 100 + now.day_of_month;
+  if (date == this->date_key_) {
+    return;
+  }
+  this->date_key_ = date;
+  this->max_temperature_ = 0.0f;
+  this->max_daily_power_ = 0.0f;
+}
+#endif
+
 void HoymilesStats::publish_sensors_() {
   if (!this->stats_valid_) {
     return;
   }
+#ifdef USE_TIME
+  this->reset_daily_maxes_();
+#endif
   for (uint8_t i = 0; i < this->dc_channel_count_; ++i) {
     if (this->dc_voltage_sensors_[i] != nullptr) {
       this->dc_voltage_sensors_[i]->publish_state(this->get_channel_field_(TYPE_DC, i, FLD_UDC));

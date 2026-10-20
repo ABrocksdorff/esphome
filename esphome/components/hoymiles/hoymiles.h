@@ -8,6 +8,9 @@
 #include "esphome/core/helpers.h"
 #include "esphome/core/log.h"
 #include "esphome/components/sensor/sensor.h"
+#ifdef USE_TIME
+#include "esphome/components/time/real_time_clock.h"
+#endif
 
 #include <array>
 #include <cmath>
@@ -134,6 +137,10 @@ class HoymilesStats : public PollingComponent {
   void set_dtu_serial(uint64_t dtu_serial) { this->dtu_serial_ = dtu_serial; }
   void set_ce_pin(uint8_t pin) { this->ce_pin_ = pin; }
   void set_irq_pin(InternalGPIOPin *pin) { this->irq_pin_ = pin; }
+#ifdef USE_TIME
+  /// The local time source whose date change resets the daily maxima at midnight.
+  void set_time(time::RealTimeClock *time) { this->time_ = time; }
+#endif
 
   void set_dc_voltage(uint8_t channel, sensor::Sensor *value) {
     this->set_dc_sensor_(this->dc_voltage_sensors_, channel, value);
@@ -255,6 +262,12 @@ class HoymilesStats : public PollingComponent {
 
   float max_temperature_{0.0f};
   float max_daily_power_{0.0f};
+
+#ifdef USE_TIME
+  void reset_daily_maxes_();
+  time::RealTimeClock *time_{nullptr};
+  int32_t date_key_{0};
+#endif
 
   static void intr(HoymilesStats *arg) { arg->packet_received_ = true; }
 
