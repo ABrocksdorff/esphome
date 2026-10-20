@@ -55,10 +55,11 @@ void GCodeStreamer::setup() {
               nullptr);
 
           new_client->onData(
-              [this](void * /*unused*/, AsyncClient * /*client*/, void *data, size_t len) {
+              [this](void * /*unused*/, AsyncClient *client, void *data, size_t len) {
                 if (len == 0 || data == nullptr) {
                   return;
                 }
+                client->ackLater();
                 const auto *buf = static_cast<const uint8_t *>(data);
                 size_t free = this->rx_capacity_ - this->rx_len_;
                 if (len > free) {
@@ -344,6 +345,9 @@ void GCodeStreamer::process_tcp_buffer_() {
   const size_t consumed = line_len + 1;
   memmove(this->rx_buf_.get(), it_line + 1, this->rx_len_ - consumed);
   this->rx_len_ -= consumed;
+  if (this->client_ != nullptr) {
+    this->client_->ack(consumed);
+  }
 
   if (j == 0) {
     return;
