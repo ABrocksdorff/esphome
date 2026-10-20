@@ -1,3 +1,5 @@
+from functools import partial
+
 import esphome.codegen as cg
 from esphome.components import sensor, time
 import esphome.config_validation as cv
@@ -26,7 +28,9 @@ from esphome.types import ConfigType
 AUTO_LOAD = [sensor.DOMAIN]
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "hoymiles"
-MULTI_CONF = True
+
+# Must match MAX_DC_CHANNELS in hoymiles.h: the largest supported inverter has four inputs.
+MAX_DC_CHANNELS = 4
 
 CONF_SERIAL = "serial"
 CONF_DTU_SERIAL = "dtu_serial"
@@ -48,19 +52,16 @@ hoymiles_ns = cg.esphome_ns.namespace("hoymiles")
 HoymilesStats = hoymiles_ns.class_("HoymilesStats", cg.PollingComponent)
 
 
+# Only the inverters that answer on 2.4 GHz (HM and HERF) can be polled by an nRF24L01;
+# HMS and HMT models use a CMT2300A instead and are not supported. The values must match
+# the MODEL_ constants in hoymiles.h.
 MODELS = {
     "HM_1CH": 0,
     "HM_2CH": 1,
     "HM_4CH": 2,
-    "HMS_1CH": 3,
-    "HMS_1CHv2": 4,
-    "HMS_2CH": 5,
-    "HMS_4CH": 6,
-    "HERF_1CH": 7,
-    "HERF_2CH": 8,
-    "HERF_4CH": 9,
-    "HMT_4CH": 10,
-    "HMT_6CH": 11,
+    "HERF_1CH": 3,
+    "HERF_2CH": 4,
+    "HERF_4CH": 5,
 }
 
 
@@ -87,30 +88,30 @@ SCALAR_SCHEMA = {
 
 DC_SENSOR_SCHEMA = {
     cv.Optional(f"dc_voltage{channel}"): _sensor_schema(UNIT_VOLT, 1)
-    for channel in range(6)
+    for channel in range(MAX_DC_CHANNELS)
 }
 DC_SENSOR_SCHEMA.update(
     {
         cv.Optional(f"dc_current{channel}"): _sensor_schema(UNIT_AMPERE, 2)
-        for channel in range(6)
+        for channel in range(MAX_DC_CHANNELS)
     }
 )
 DC_SENSOR_SCHEMA.update(
     {
         cv.Optional(f"dc_power{channel}"): _sensor_schema(UNIT_WATT, 1)
-        for channel in range(6)
+        for channel in range(MAX_DC_CHANNELS)
     }
 )
 DC_SENSOR_SCHEMA.update(
     {
         cv.Optional(f"dc_yield_day{channel}"): _sensor_schema(UNIT_WATT_HOURS, 1)
-        for channel in range(6)
+        for channel in range(MAX_DC_CHANNELS)
     }
 )
 DC_SENSOR_SCHEMA.update(
     {
         cv.Optional(f"dc_yield_total{channel}"): _sensor_schema(UNIT_WATT_HOURS, 2)
-        for channel in range(6)
+        for channel in range(MAX_DC_CHANNELS)
     }
 )
 
@@ -167,36 +168,16 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_INV_MAX_TEMPERATURE, var.set_inv_max_temperature)
     await sensors(CONF_INV_EFFICIENCY, var.set_inv_efficiency)
 
-    await sensors("dc_voltage0", var.set_dc_voltage0)
-    await sensors("dc_voltage1", var.set_dc_voltage1)
-    await sensors("dc_voltage2", var.set_dc_voltage2)
-    await sensors("dc_voltage3", var.set_dc_voltage3)
-    await sensors("dc_voltage4", var.set_dc_voltage4)
-    await sensors("dc_voltage5", var.set_dc_voltage5)
-    await sensors("dc_current0", var.set_dc_current0)
-    await sensors("dc_current1", var.set_dc_current1)
-    await sensors("dc_current2", var.set_dc_current2)
-    await sensors("dc_current3", var.set_dc_current3)
-    await sensors("dc_current4", var.set_dc_current4)
-    await sensors("dc_current5", var.set_dc_current5)
-    await sensors("dc_power0", var.set_dc_power0)
-    await sensors("dc_power1", var.set_dc_power1)
-    await sensors("dc_power2", var.set_dc_power2)
-    await sensors("dc_power3", var.set_dc_power3)
-    await sensors("dc_power4", var.set_dc_power4)
-    await sensors("dc_power5", var.set_dc_power5)
-    await sensors("dc_yield_day0", var.set_dc_yield_day0)
-    await sensors("dc_yield_day1", var.set_dc_yield_day1)
-    await sensors("dc_yield_day2", var.set_dc_yield_day2)
-    await sensors("dc_yield_day3", var.set_dc_yield_day3)
-    await sensors("dc_yield_day4", var.set_dc_yield_day4)
-    await sensors("dc_yield_day5", var.set_dc_yield_day5)
-    await sensors("dc_yield_total0", var.set_dc_yield_total0)
-    await sensors("dc_yield_total1", var.set_dc_yield_total1)
-    await sensors("dc_yield_total2", var.set_dc_yield_total2)
-    await sensors("dc_yield_total3", var.set_dc_yield_total3)
-    await sensors("dc_yield_total4", var.set_dc_yield_total4)
-    await sensors("dc_yield_total5", var.set_dc_yield_total5)
+    dc_setters = (
+        ("dc_voltage", var.set_dc_voltage),
+        ("dc_current", var.set_dc_current),
+        ("dc_power", var.set_dc_power),
+        ("dc_yield_day", var.set_dc_yield_day),
+        ("dc_yield_total", var.set_dc_yield_total),
+    )
+    for prefix, set_dc in dc_setters:
+        for channel in range(MAX_DC_CHANNELS):
+            await sensors(f"{prefix}{channel}", partial(set_dc, channel))
 
     await cg.register_component(var, config)
 

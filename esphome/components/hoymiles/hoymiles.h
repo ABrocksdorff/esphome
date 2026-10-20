@@ -32,7 +32,7 @@ ESPHOME_LOG_TAG(TAG, "hoymiles");
 static constexpr uint8_t MAX_RF_PAYLOAD_SIZE = 32;
 static constexpr uint8_t MAX_RF_FRAGMENT_COUNT = 13;
 static constexpr uint8_t STATISTIC_PACKET_SIZE = 112;
-static constexpr uint8_t MAX_DC_CHANNELS = 6;
+static constexpr uint8_t MAX_DC_CHANNELS = 4;
 static constexpr uint8_t MAX_RESEND_COUNT = 4;
 static constexpr uint8_t MAX_RETRANSMIT_COUNT = 5;
 static constexpr uint16_t CALC_MARKER = 0xffff;
@@ -48,15 +48,9 @@ static constexpr uint32_t REQUEST_RX_TIMEOUT_MS = 100;
 static constexpr uint8_t MODEL_HM_1CH = 0;
 static constexpr uint8_t MODEL_HM_2CH = 1;
 static constexpr uint8_t MODEL_HM_4CH = 2;
-static constexpr uint8_t MODEL_HMS_1CH = 3;
-static constexpr uint8_t MODEL_HMS_1CH_V2 = 4;
-static constexpr uint8_t MODEL_HMS_2CH = 5;
-static constexpr uint8_t MODEL_HMS_4CH = 6;
-static constexpr uint8_t MODEL_HERF_1CH = 7;
-static constexpr uint8_t MODEL_HERF_2CH = 8;
-static constexpr uint8_t MODEL_HERF_4CH = 9;
-static constexpr uint8_t MODEL_HMT_4CH = 10;
-static constexpr uint8_t MODEL_HMT_6CH = 11;
+static constexpr uint8_t MODEL_HERF_1CH = 3;
+static constexpr uint8_t MODEL_HERF_2CH = 4;
+static constexpr uint8_t MODEL_HERF_4CH = 5;
 
 enum class ChannelType : uint8_t {
   CHANNEL_TYPE_AC = 0,
@@ -153,36 +147,6 @@ class HoymilesStats : public PollingComponent {
   void set_dc_yield_total(uint8_t channel, sensor::Sensor *value) {
     this->set_dc_sensor_(this->dc_yield_total_sensors_, channel, value);
   }
-  void set_dc_voltage0(sensor::Sensor *value) { this->set_dc_voltage(0, value); }
-  void set_dc_voltage1(sensor::Sensor *value) { this->set_dc_voltage(1, value); }
-  void set_dc_voltage2(sensor::Sensor *value) { this->set_dc_voltage(2, value); }
-  void set_dc_voltage3(sensor::Sensor *value) { this->set_dc_voltage(3, value); }
-  void set_dc_current0(sensor::Sensor *value) { this->set_dc_current(0, value); }
-  void set_dc_current1(sensor::Sensor *value) { this->set_dc_current(1, value); }
-  void set_dc_current2(sensor::Sensor *value) { this->set_dc_current(2, value); }
-  void set_dc_current3(sensor::Sensor *value) { this->set_dc_current(3, value); }
-  void set_dc_power0(sensor::Sensor *value) { this->set_dc_power(0, value); }
-  void set_dc_power1(sensor::Sensor *value) { this->set_dc_power(1, value); }
-  void set_dc_power2(sensor::Sensor *value) { this->set_dc_power(2, value); }
-  void set_dc_power3(sensor::Sensor *value) { this->set_dc_power(3, value); }
-  void set_dc_yield_day0(sensor::Sensor *value) { this->set_dc_yield_day(0, value); }
-  void set_dc_yield_day1(sensor::Sensor *value) { this->set_dc_yield_day(1, value); }
-  void set_dc_yield_day2(sensor::Sensor *value) { this->set_dc_yield_day(2, value); }
-  void set_dc_yield_day3(sensor::Sensor *value) { this->set_dc_yield_day(3, value); }
-  void set_dc_yield_total0(sensor::Sensor *value) { this->set_dc_yield_total(0, value); }
-  void set_dc_yield_total1(sensor::Sensor *value) { this->set_dc_yield_total(1, value); }
-  void set_dc_yield_total2(sensor::Sensor *value) { this->set_dc_yield_total(2, value); }
-  void set_dc_yield_total3(sensor::Sensor *value) { this->set_dc_yield_total(3, value); }
-  void set_dc_voltage4(sensor::Sensor *value) { this->set_dc_voltage(4, value); }
-  void set_dc_voltage5(sensor::Sensor *value) { this->set_dc_voltage(5, value); }
-  void set_dc_current4(sensor::Sensor *value) { this->set_dc_current(4, value); }
-  void set_dc_current5(sensor::Sensor *value) { this->set_dc_current(5, value); }
-  void set_dc_power4(sensor::Sensor *value) { this->set_dc_power(4, value); }
-  void set_dc_power5(sensor::Sensor *value) { this->set_dc_power(5, value); }
-  void set_dc_yield_day4(sensor::Sensor *value) { this->set_dc_yield_day(4, value); }
-  void set_dc_yield_day5(sensor::Sensor *value) { this->set_dc_yield_day(5, value); }
-  void set_dc_yield_total4(sensor::Sensor *value) { this->set_dc_yield_total(4, value); }
-  void set_dc_yield_total5(sensor::Sensor *value) { this->set_dc_yield_total(5, value); }
 
   void set_ac_voltage(sensor::Sensor *value) { this->ac_voltage_sensor_ = value; }
   void set_ac_current(sensor::Sensor *value) { this->ac_current_sensor_ = value; }

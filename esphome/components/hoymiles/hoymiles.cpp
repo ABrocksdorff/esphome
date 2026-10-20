@@ -156,118 +156,6 @@ static constexpr ByteAssign HM_4CH_ASSIGN[] = {
 };
 constexpr uint8_t SIZE_HM_4CH = static_cast<uint8_t>(sizeof(HM_4CH_ASSIGN) / sizeof(HM_4CH_ASSIGN[0]));
 
-static constexpr ByteAssign HMS_1CH_ASSIGN[] = {
-    {2, 2, 10, TYPE_DC, CH0, FLD_UDC, false},
-    {4, 2, 100, TYPE_DC, CH0, FLD_IDC, false},
-    {6, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
-    {12, 2, 1, TYPE_DC, CH0, FLD_YD, false},
-    {8, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {14, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
-    {22, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
-    {18, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
-    {20, 2, 10, TYPE_AC, CH0, FLD_Q, true},
-    {16, 2, 100, TYPE_AC, CH0, FLD_F, false},
-    {24, 2, 1000, TYPE_AC, CH0, FLD_PF, false},
-    {26, 2, 10, TYPE_INV, CH0, FLD_T, true},
-    {28, 2, 1, TYPE_INV, CH0, FLD_EVT_LOG, false},
-    {CALC_TOTAL_YD, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YD, false},
-    {CALC_TOTAL_YT, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YT, false},
-    {CALC_TOTAL_PDC, 0, CALC_MARKER, TYPE_INV, CH0, FLD_PDC, false},
-    {CALC_TOTAL_EFF, 0, CALC_MARKER, TYPE_INV, CH0, FLD_EFF, false},
-    {CALC_MAX_TEMPERATURE, 0, CALC_MARKER, TYPE_INV, CH0, FLD_MT, true},
-    {CALC_MAX_PAC, 0, CALC_MARKER, TYPE_AC, CH0, FLD_MPAC, false},
-};
-constexpr uint8_t SIZE_HMS_1CH = static_cast<uint8_t>(sizeof(HMS_1CH_ASSIGN) / sizeof(HMS_1CH_ASSIGN[0]));
-
-static constexpr ByteAssign HMS_1CHV2_ASSIGN[] = {
-    {2, 2, 10, TYPE_DC, CH0, FLD_UDC, false},
-    {6, 2, 100, TYPE_DC, CH0, FLD_IDC, false},
-    {10, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
-    {22, 2, 1, TYPE_DC, CH0, FLD_YD, false},
-    {14, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {26, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
-    {34, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
-    {30, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
-    {20, 2, 10, TYPE_AC, CH0, FLD_Q, true},
-    {28, 2, 100, TYPE_AC, CH0, FLD_F, false},
-    {36, 2, 1000, TYPE_AC, CH0, FLD_PF, false},
-    {38, 2, 10, TYPE_INV, CH0, FLD_T, true},
-    {18, 2, 1, TYPE_INV, CH0, FLD_EVT_LOG, false},
-    {CALC_TOTAL_YD, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YD, false},
-    {CALC_TOTAL_YT, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YT, false},
-    {CALC_TOTAL_PDC, 0, CALC_MARKER, TYPE_INV, CH0, FLD_PDC, false},
-    {CALC_TOTAL_EFF, 0, CALC_MARKER, TYPE_INV, CH0, FLD_EFF, false},
-    {CALC_MAX_TEMPERATURE, 0, CALC_MARKER, TYPE_INV, CH0, FLD_MT, true},
-    {CALC_MAX_PAC, 0, CALC_MARKER, TYPE_AC, CH0, FLD_MPAC, false},
-};
-constexpr uint8_t SIZE_HMS_1CHV2 = static_cast<uint8_t>(sizeof(HMS_1CHV2_ASSIGN) / sizeof(HMS_1CHV2_ASSIGN[0]));
-
-static constexpr ByteAssign HMS_2CH_ASSIGN[] = {
-    {2, 2, 10, TYPE_DC, CH0, FLD_UDC, false},
-    {6, 2, 100, TYPE_DC, CH0, FLD_IDC, false},
-    {10, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
-    {14, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {22, 2, 1, TYPE_DC, CH0, FLD_YD, false},
-    {4, 2, 10, TYPE_DC, CH1, FLD_UDC, false},
-    {8, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
-    {12, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
-    {18, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
-    {24, 2, 1, TYPE_DC, CH1, FLD_YD, false},
-    {26, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
-    {34, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
-    {30, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
-    {32, 2, 10, TYPE_AC, CH0, FLD_Q, true},
-    {28, 2, 100, TYPE_AC, CH0, FLD_F, false},
-    {36, 2, 1000, TYPE_AC, CH0, FLD_PF, false},
-    {38, 2, 10, TYPE_INV, CH0, FLD_T, true},
-    {40, 2, 1, TYPE_INV, CH0, FLD_EVT_LOG, false},
-    {CALC_TOTAL_YD, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YD, false},
-    {CALC_TOTAL_YT, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YT, false},
-    {CALC_TOTAL_PDC, 0, CALC_MARKER, TYPE_INV, CH0, FLD_PDC, false},
-    {CALC_TOTAL_EFF, 0, CALC_MARKER, TYPE_INV, CH0, FLD_EFF, false},
-    {CALC_MAX_TEMPERATURE, 0, CALC_MARKER, TYPE_INV, CH0, FLD_MT, true},
-    {CALC_MAX_PAC, 0, CALC_MARKER, TYPE_AC, CH0, FLD_MPAC, false},
-};
-constexpr uint8_t SIZE_HMS_2CH = static_cast<uint8_t>(sizeof(HMS_2CH_ASSIGN) / sizeof(HMS_2CH_ASSIGN[0]));
-
-static constexpr ByteAssign HMS_4CH_ASSIGN[] = {
-    {2, 2, 10, TYPE_DC, CH0, FLD_UDC, false},
-    {6, 2, 100, TYPE_DC, CH0, FLD_IDC, false},
-    {10, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
-    {22, 2, 1, TYPE_DC, CH0, FLD_YD, false},
-    {14, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {4, 2, 10, TYPE_DC, CH1, FLD_UDC, false},
-    {8, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
-    {12, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
-    {24, 2, 1, TYPE_DC, CH1, FLD_YD, false},
-    {18, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
-    {26, 2, 10, TYPE_DC, CH2, FLD_UDC, false},
-    {30, 2, 100, TYPE_DC, CH2, FLD_IDC, false},
-    {34, 2, 10, TYPE_DC, CH2, FLD_PDC, false},
-    {46, 2, 1, TYPE_DC, CH2, FLD_YD, false},
-    {38, 4, 1000, TYPE_DC, CH2, FLD_YT, false},
-    {28, 2, 10, TYPE_DC, CH3, FLD_UDC, false},
-    {32, 2, 100, TYPE_DC, CH3, FLD_IDC, false},
-    {36, 2, 10, TYPE_DC, CH3, FLD_PDC, false},
-    {48, 2, 1, TYPE_DC, CH3, FLD_YD, false},
-    {42, 4, 1000, TYPE_DC, CH3, FLD_YT, false},
-    {50, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
-    {58, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
-    {54, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
-    {56, 2, 10, TYPE_AC, CH0, FLD_Q, true},
-    {52, 2, 100, TYPE_AC, CH0, FLD_F, false},
-    {60, 2, 1000, TYPE_AC, CH0, FLD_PF, false},
-    {62, 2, 10, TYPE_INV, CH0, FLD_T, true},
-    {64, 2, 1, TYPE_INV, CH0, FLD_EVT_LOG, false},
-    {CALC_TOTAL_YD, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YD, false},
-    {CALC_TOTAL_YT, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YT, false},
-    {CALC_TOTAL_PDC, 0, CALC_MARKER, TYPE_INV, CH0, FLD_PDC, false},
-    {CALC_TOTAL_EFF, 0, CALC_MARKER, TYPE_INV, CH0, FLD_EFF, false},
-    {CALC_MAX_TEMPERATURE, 0, CALC_MARKER, TYPE_INV, CH0, FLD_MT, true},
-    {CALC_MAX_PAC, 0, CALC_MARKER, TYPE_AC, CH0, FLD_MPAC, false},
-};
-constexpr uint8_t SIZE_HMS_4CH = static_cast<uint8_t>(sizeof(HMS_4CH_ASSIGN) / sizeof(HMS_4CH_ASSIGN[0]));
-
 static constexpr ByteAssign HERF_1CH_ASSIGN[] = {
     {2, 2, 10, TYPE_DC, CH0, FLD_UDC, false},
     {6, 2, 100, TYPE_DC, CH0, FLD_IDC, false},
@@ -319,110 +207,6 @@ static constexpr ByteAssign HERF_2CH_ASSIGN[] = {
 };
 constexpr uint8_t SIZE_HERF_2CH = static_cast<uint8_t>(sizeof(HERF_2CH_ASSIGN) / sizeof(HERF_2CH_ASSIGN[0]));
 
-static constexpr ByteAssign HMT_4CH_ASSIGN[] = {
-    {2, 2, 10, TYPE_DC, CH0, FLD_UDC, false},
-    {4, 2, 100, TYPE_DC, CH0, FLD_IDC, false},
-    {8, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
-    {12, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {20, 2, 1, TYPE_DC, CH0, FLD_YD, false},
-    {2, 2, 10, TYPE_DC, CH1, FLD_UDC, false},
-    {6, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
-    {10, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
-    {16, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
-    {22, 2, 1, TYPE_DC, CH1, FLD_YD, false},
-    {24, 2, 10, TYPE_DC, CH2, FLD_UDC, false},
-    {26, 2, 100, TYPE_DC, CH2, FLD_IDC, false},
-    {30, 2, 10, TYPE_DC, CH2, FLD_PDC, false},
-    {34, 4, 1000, TYPE_DC, CH2, FLD_YT, false},
-    {42, 2, 1, TYPE_DC, CH2, FLD_YD, false},
-    {24, 2, 10, TYPE_DC, CH3, FLD_UDC, false},
-    {28, 2, 100, TYPE_DC, CH3, FLD_IDC, false},
-    {32, 2, 10, TYPE_DC, CH3, FLD_PDC, false},
-    {38, 4, 1000, TYPE_DC, CH3, FLD_YT, false},
-    {44, 2, 1, TYPE_DC, CH3, FLD_YD, false},
-    {74, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
-    {68, 2, 10, TYPE_AC, CH0, FLD_UAC_1N, false},
-    {70, 2, 10, TYPE_AC, CH0, FLD_UAC_2N, false},
-    {72, 2, 10, TYPE_AC, CH0, FLD_UAC_3N, false},
-    {74, 2, 10, TYPE_AC, CH0, FLD_UAC_12, false},
-    {76, 2, 10, TYPE_AC, CH0, FLD_UAC_23, false},
-    {78, 2, 10, TYPE_AC, CH0, FLD_UAC_31, false},
-    {80, 2, 100, TYPE_AC, CH0, FLD_F, false},
-    {82, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
-    {84, 2, 10, TYPE_AC, CH0, FLD_Q, true},
-    {86, 2, 100, TYPE_AC, CH0, FLD_IAC, false},
-    {86, 2, 100, TYPE_AC, CH0, FLD_IAC_1, false},
-    {88, 2, 100, TYPE_AC, CH0, FLD_IAC_2, false},
-    {90, 2, 100, TYPE_AC, CH0, FLD_IAC_3, false},
-    {92, 2, 1000, TYPE_AC, CH0, FLD_PF, false},
-    {94, 2, 10, TYPE_INV, CH0, FLD_T, true},
-    {96, 2, 1, TYPE_INV, CH0, FLD_EVT_LOG, false},
-    {CALC_TOTAL_YD, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YD, false},
-    {CALC_TOTAL_YT, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YT, false},
-    {CALC_TOTAL_PDC, 0, CALC_MARKER, TYPE_INV, CH0, FLD_PDC, false},
-    {CALC_TOTAL_EFF, 0, CALC_MARKER, TYPE_INV, CH0, FLD_EFF, false},
-    {CALC_MAX_TEMPERATURE, 0, CALC_MARKER, TYPE_INV, CH0, FLD_MT, true},
-    {CALC_MAX_PAC, 0, CALC_MARKER, TYPE_AC, CH0, FLD_MPAC, false},
-};
-constexpr uint8_t SIZE_HMT_4CH = static_cast<uint8_t>(sizeof(HMT_4CH_ASSIGN) / sizeof(HMT_4CH_ASSIGN[0]));
-
-static constexpr ByteAssign HMT_6CH_ASSIGN[] = {
-    {2, 2, 10, TYPE_DC, CH0, FLD_UDC, false},
-    {4, 2, 100, TYPE_DC, CH0, FLD_IDC, false},
-    {8, 2, 10, TYPE_DC, CH0, FLD_PDC, false},
-    {12, 4, 1000, TYPE_DC, CH0, FLD_YT, false},
-    {20, 2, 1, TYPE_DC, CH0, FLD_YD, false},
-    {2, 2, 10, TYPE_DC, CH1, FLD_UDC, false},
-    {6, 2, 100, TYPE_DC, CH1, FLD_IDC, false},
-    {10, 2, 10, TYPE_DC, CH1, FLD_PDC, false},
-    {16, 4, 1000, TYPE_DC, CH1, FLD_YT, false},
-    {22, 2, 1, TYPE_DC, CH1, FLD_YD, false},
-    {24, 2, 10, TYPE_DC, CH2, FLD_UDC, false},
-    {26, 2, 100, TYPE_DC, CH2, FLD_IDC, false},
-    {30, 2, 10, TYPE_DC, CH2, FLD_PDC, false},
-    {34, 4, 1000, TYPE_DC, CH2, FLD_YT, false},
-    {42, 2, 1, TYPE_DC, CH2, FLD_YD, false},
-    {24, 2, 10, TYPE_DC, CH3, FLD_UDC, false},
-    {28, 2, 100, TYPE_DC, CH3, FLD_IDC, false},
-    {32, 2, 10, TYPE_DC, CH3, FLD_PDC, false},
-    {38, 4, 1000, TYPE_DC, CH3, FLD_YT, false},
-    {44, 2, 1, TYPE_DC, CH3, FLD_YD, false},
-    {46, 2, 10, TYPE_DC, CH4, FLD_UDC, false},
-    {48, 2, 100, TYPE_DC, CH4, FLD_IDC, false},
-    {52, 2, 10, TYPE_DC, CH4, FLD_PDC, false},
-    {56, 4, 1000, TYPE_DC, CH4, FLD_YT, false},
-    {64, 2, 1, TYPE_DC, CH4, FLD_YD, false},
-    {46, 2, 10, TYPE_DC, CH5, FLD_UDC, false},
-    {50, 2, 100, TYPE_DC, CH5, FLD_IDC, false},
-    {54, 2, 10, TYPE_DC, CH5, FLD_PDC, false},
-    {60, 4, 1000, TYPE_DC, CH5, FLD_YT, false},
-    {66, 2, 1, TYPE_DC, CH5, FLD_YD, false},
-    {74, 2, 10, TYPE_AC, CH0, FLD_UAC, false},
-    {68, 2, 10, TYPE_AC, CH0, FLD_UAC_1N, false},
-    {70, 2, 10, TYPE_AC, CH0, FLD_UAC_2N, false},
-    {72, 2, 10, TYPE_AC, CH0, FLD_UAC_3N, false},
-    {74, 2, 10, TYPE_AC, CH0, FLD_UAC_12, false},
-    {76, 2, 10, TYPE_AC, CH0, FLD_UAC_23, false},
-    {78, 2, 10, TYPE_AC, CH0, FLD_UAC_31, false},
-    {80, 2, 100, TYPE_AC, CH0, FLD_F, false},
-    {82, 2, 10, TYPE_AC, CH0, FLD_PAC, false},
-    {84, 2, 10, TYPE_AC, CH0, FLD_Q, true},
-    {CALC_TOTAL_IAC, 0, CALC_MARKER, TYPE_AC, CH0, FLD_IAC, false},
-    {86, 2, 100, TYPE_AC, CH0, FLD_IAC_1, false},
-    {88, 2, 100, TYPE_AC, CH0, FLD_IAC_2, false},
-    {90, 2, 100, TYPE_AC, CH0, FLD_IAC_3, false},
-    {92, 2, 1000, TYPE_AC, CH0, FLD_PF, false},
-    {94, 2, 10, TYPE_INV, CH0, FLD_T, true},
-    {96, 2, 1, TYPE_INV, CH0, FLD_EVT_LOG, false},
-    {CALC_TOTAL_YD, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YD, false},
-    {CALC_TOTAL_YT, 0, CALC_MARKER, TYPE_INV, CH0, FLD_YT, false},
-    {CALC_TOTAL_PDC, 0, CALC_MARKER, TYPE_INV, CH0, FLD_PDC, false},
-    {CALC_TOTAL_EFF, 0, CALC_MARKER, TYPE_INV, CH0, FLD_EFF, false},
-    {CALC_MAX_TEMPERATURE, 0, CALC_MARKER, TYPE_INV, CH0, FLD_MT, true},
-    {CALC_MAX_PAC, 0, CALC_MARKER, TYPE_AC, CH0, FLD_MPAC, false},
-};
-constexpr uint8_t SIZE_HMT_6CH = static_cast<uint8_t>(sizeof(HMT_6CH_ASSIGN) / sizeof(HMT_6CH_ASSIGN[0]));
-
 static const ByteAssign *find_assignment(const ByteAssign *table, uint8_t size, ChannelType type, ChannelNumber ch,
                                          FieldId field) {
   for (uint8_t i = 0; i < size; ++i) {
@@ -470,26 +254,6 @@ void HoymilesStats::assign_model_() {
       this->assignment_size_ = SIZE_HM_4CH;
       this->dc_channel_count_ = 4;
       break;
-    case MODEL_HMS_1CH:
-      this->assignment_ = &HMS_1CH_ASSIGN[0];
-      this->assignment_size_ = SIZE_HMS_1CH;
-      this->dc_channel_count_ = 1;
-      break;
-    case MODEL_HMS_1CH_V2:
-      this->assignment_ = &HMS_1CHV2_ASSIGN[0];
-      this->assignment_size_ = SIZE_HMS_1CHV2;
-      this->dc_channel_count_ = 1;
-      break;
-    case MODEL_HMS_2CH:
-      this->assignment_ = &HMS_2CH_ASSIGN[0];
-      this->assignment_size_ = SIZE_HMS_2CH;
-      this->dc_channel_count_ = 2;
-      break;
-    case MODEL_HMS_4CH:
-      this->assignment_ = &HMS_4CH_ASSIGN[0];
-      this->assignment_size_ = SIZE_HMS_4CH;
-      this->dc_channel_count_ = 4;
-      break;
     case MODEL_HERF_1CH:
       this->assignment_ = &HERF_1CH_ASSIGN[0];
       this->assignment_size_ = SIZE_HERF_1CH;
@@ -504,16 +268,6 @@ void HoymilesStats::assign_model_() {
       this->assignment_ = &HM_4CH_ASSIGN[0];
       this->assignment_size_ = SIZE_HM_4CH;
       this->dc_channel_count_ = 4;
-      break;
-    case MODEL_HMT_4CH:
-      this->assignment_ = &HMT_4CH_ASSIGN[0];
-      this->assignment_size_ = SIZE_HMT_4CH;
-      this->dc_channel_count_ = 4;
-      break;
-    case MODEL_HMT_6CH:
-      this->assignment_ = &HMT_6CH_ASSIGN[0];
-      this->assignment_size_ = SIZE_HMT_6CH;
-      this->dc_channel_count_ = 6;
       break;
     default:
       break;
