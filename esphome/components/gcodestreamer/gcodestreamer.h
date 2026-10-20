@@ -34,25 +34,25 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   float get_setup_priority() const override { return setup_priority::LATE; }
 
  protected:
-  void run_maintenance();
-  void run_debug();
-  void write_to_serial();
-  void read_from_serial();
-  void process_tcp_buffer();
-  void end_serial_line();
-  void dispatch_serial_line(const char *line);
-  void serial_in(const char *line);
-  void relay_serial_in(const char *line);
-  void relay_serial_out(const char *line);
-  void send_line();
-  void reset_state();
-  void reset_printer();
-  bool is_queue_empty() const;
-  bool is_queue_full() const;
-  const char *queue_front() const;
-  void queue_pop();
-  void queue_push(const char *line);
-  uint8_t checksum_line(const char *line) const;
+  void run_maintenance_();
+  void run_debug_();
+  void write_to_serial_();
+  void read_from_serial_();
+  void process_tcp_buffer_();
+  void end_serial_line_();
+  void dispatch_serial_line_(const char *line);
+  void serial_in_(const char *line);
+  void relay_serial_in_(const char *line);
+  void relay_serial_out_(const char *line);
+  void send_line_();
+  void reset_state_();
+  void reset_printer_();
+  bool is_queue_empty_() const;
+  bool is_queue_full_() const;
+  const char *queue_front_() const;
+  void queue_pop_();
+  void queue_push_(const char *line);
+  uint8_t checksum_line_(const char *line) const;
 
   HighFrequencyLoopRequester high_freq_;
 

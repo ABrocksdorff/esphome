@@ -97,3 +97,9 @@ sessions do not re-flag these:
   modes and the serial overflow warning documented. `;EXIT` / `;NOEXIT`
   split into two table rows (they are not a toggle pair). Article typo
   `an 3D-printer` → `a 3D-printer`.
+- Restored trailing underscores on all protected methods. An earlier
+  pass ("method-name trailing-underscore sweep") mistakenly treated
+  the underscore as a field-only convention. `.clang-tidy` has
+  `readability-identifier-naming.ProtectedMethodSuffix = '_'`, and
+  `api/api_server.h`, `uart/uart_component.h`, etc. all follow the
+  suffix on protected methods.
