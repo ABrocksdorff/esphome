@@ -1,6 +1,6 @@
 # GCodeStreamer — deferred findings
 
-Audit snapshot on branch `agent-gcodestreamer` (tip `cef64497d`).
+Audit snapshot on branch `agent-gcodestreamer` (tip `db2a9ac19`).
 Issues found during review but deliberately left open, grouped by
 severity. Kept here so a future pass can pick them up without redoing
 the whole audit. Fixed items are not listed.
@@ -103,6 +103,12 @@ sessions do not re-flag these:
   consumed from `rx_buf_`. The modernization had dropped this pair, so
   ESPAsyncTCP auto-ACKed everything; a batch sender could then blow
   past `rx_capacity_` and get closed instead of being TCP-throttled.
+- Same-tick reconnect no longer drops B's early TCP data. `rx_len_`,
+  `rx_full_flag_`, and `line_too_long_flag_` are now cleared in the
+  primary disconnect callback (drop A's leftovers synchronously), and
+  `reset_state_` no longer touches rx state. Previously loop's
+  disconnect branch's `reset_printer_` ran after B's data had already
+  landed in `rx_buf_` and zeroed `rx_len_`, discarding B's input.
 - README: character limit corrected from 80 to 95, `network:` example
   replaced with `wifi:`, RX buffer sizing described, both TCP failure
   modes and the serial overflow warning documented. `;EXIT` / `;NOEXIT`
