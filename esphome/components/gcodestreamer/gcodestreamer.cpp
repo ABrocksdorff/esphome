@@ -99,10 +99,21 @@ void GCodeStreamer::setup() {
 void GCodeStreamer::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   this->loops_++;
+  // The primary disconnect callback already deleted the AsyncClient and nulled
+  // client_ synchronously. Do not touch client_ here; on a same-tick reconnect
+  // (A disconnects, B connects before loop runs) client_ points at B.
+  if (this->disconnecting_flag_) {
+    this->disconnecting_flag_ = false;
+    this->high_freq_.stop();
+    this->debug_enabled_ = false;
+    this->publish_state(false);
+    this->reset_printer_();
+    ESP_LOGI(TAG, "Client disconnected");
+  }
   if (this->connecting_flag_) {
     this->connecting_flag_ = false;
     if (this->client_ == nullptr) {
-      ESP_LOGE(TAG, "Client connecting is NULL");
+      // Connect was immediately undone by a disconnect on the same tick.
     } else {
       this->client_connected_ = true;
       this->publish_state(true);
@@ -115,15 +126,6 @@ void GCodeStreamer::loop() {
       ESP_LOGI(TAG, "New client connected from %s", ip_str);
       this->reset_printer_();
     }
-  } else if (this->disconnecting_flag_) {
-    this->disconnecting_flag_ = false;
-    delete this->client_;  // NOLINT
-    this->client_ = nullptr;
-    this->high_freq_.stop();
-    this->debug_enabled_ = false;
-    this->publish_state(false);
-    this->reset_printer_();
-    ESP_LOGI(TAG, "Client disconnected");
   }
   this->read_from_serial_();
   this->write_to_serial_();
