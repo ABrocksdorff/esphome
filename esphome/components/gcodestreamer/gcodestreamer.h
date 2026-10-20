@@ -18,6 +18,54 @@ static constexpr uint32_t SERIAL_TIMEOUT_MS = 3 * 1000UL;
 static constexpr uint32_t TCP_IDLE_TIME_MS = 5 * 60 * 1000UL;
 static constexpr uint16_t READ_TIMEOUT_MS = 100;
 
+/// Parse the run of ASCII digits at the end of `line` as a uint32_t.
+/// Returns nullopt if the line has no trailing digits, if the digit run is
+/// longer than 10 characters, or if the digits do not fit in uint32_t.
+inline optional<uint32_t> parse_trailing_uint(const char *line) {
+  size_t end = strlen(line);
+  size_t start = end;
+  while (start > 0 && line[start - 1] >= '0' && line[start - 1] <= '9') {
+    start--;
+  }
+  const size_t len = end - start;
+  if (len == 0 || len > 10) {
+    return {};
+  }
+  char digits[11];
+  memcpy(digits, line + start, len);
+  digits[len] = '\0';
+  return parse_number<uint32_t>(digits);
+}
+
+/// True if `line` starts with the exact byte sequence `prefix`.
+inline bool starts_with(const char *line, const char *prefix) {
+  while (*prefix != '\0') {
+    if (*line != *prefix) {
+      return false;
+    }
+    line++;
+    prefix++;
+  }
+  return true;
+}
+
+/// Marlin/RepRap protocol checksum: XOR of every byte in `line`.
+inline uint8_t checksum_line(const char *line) {
+  uint8_t checksum = 0;
+  for (const char *p = line; *p != '\0'; p++) {
+    checksum ^= static_cast<uint8_t>(*p);
+  }
+  return checksum;
+}
+
+// The component class itself is ESP8266-only: it uses the ESPAsyncTCP
+// API (`ack`/`ackLater`, `close(bool)`, single-arg `write`, `remoteIP`)
+// that the socket-based AsyncClient used on other platforms does not
+// provide. The schema rejects non-ESP8266 configs, but the source
+// still has to compile on host for C++ unit tests, so the class is
+// gated out there while the pure helpers above stay testable.
+#ifdef USE_ESP8266
+
 struct SendLine {
   std::array<char, MAX_COMMAND_LENGTH + 1> text{};
 };
@@ -51,7 +99,6 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   const char *queue_front_() const;
   void queue_pop_();
   void queue_push_(const char *line);
-  uint8_t checksum_line_(const char *line) const;
 
   HighFrequencyLoopRequester high_freq_;
 
@@ -93,5 +140,7 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   uint32_t serial_line_start_{0};
   bool serial_line_overflow_{false};
 };
+
+#endif  // USE_ESP8266
 
 }  // namespace esphome::gcodestreamer

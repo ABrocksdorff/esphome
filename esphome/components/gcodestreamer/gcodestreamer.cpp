@@ -4,32 +4,7 @@ namespace esphome::gcodestreamer {
 
 static const char *const TAG = "GCodeStreamer";
 
-static optional<uint32_t> parse_trailing_uint(const char *line) {
-  size_t end = strlen(line);
-  size_t start = end;
-  while (start > 0 && line[start - 1] >= '0' && line[start - 1] <= '9') {
-    start--;
-  }
-  const size_t len = end - start;
-  if (len == 0 || len > 10) {
-    return {};
-  }
-  char digits[11];
-  memcpy(digits, line + start, len);
-  digits[len] = '\0';
-  return parse_number<uint32_t>(digits);
-}
-
-static bool starts_with(const char *line, const char *prefix) {
-  while (*prefix != '\0') {
-    if (*line != *prefix) {
-      return false;
-    }
-    line++;
-    prefix++;
-  }
-  return true;
-}
+#ifdef USE_ESP8266
 
 void GCodeStreamer::setup() {
   ESP_LOGCONFIG(TAG, "Setting up ...");
@@ -425,8 +400,7 @@ void GCodeStreamer::send_line_() {
       static_cast<int>(sizeof(line_send))) {
     return;
   }
-  snprintf(line_send + strlen(line_send), sizeof(line_send) - strlen(line_send), "*%" PRIu32,
-           this->checksum_line_(line_send));
+  snprintf(line_send + strlen(line_send), sizeof(line_send) - strlen(line_send), "*%" PRIu32, checksum_line(line_send));
   this->write_str(line_send);
   this->write_byte('\n');
   this->last_send_serial_ = now;
@@ -490,14 +464,6 @@ void GCodeStreamer::queue_pop_() {
   this->queue_count_--;
 }
 
-uint8_t GCodeStreamer::checksum_line_(const char *line) const {
-  uint8_t checksum = 0;
-  for (const char *p = line; *p != '\0'; p++) {
-    checksum ^= static_cast<uint8_t>(*p);
-  }
-  return checksum;
-}
-
 void GCodeStreamer::dump_config() {
   ESP_LOGCONFIG(TAG, "GCodeStreamer:");
   ESP_LOGCONFIG(TAG, "  TCP Port: %u", this->port_);
@@ -514,5 +480,7 @@ void GCodeStreamer::on_shutdown() {
     this->client_ = nullptr;
   }
 }
+
+#endif  // USE_ESP8266
 
 }  // namespace esphome::gcodestreamer
