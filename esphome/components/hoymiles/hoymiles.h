@@ -116,6 +116,14 @@ struct ByteAssign {
   bool is_signed;
 };
 
+/// The CRC8 the inverter appends to every radio fragment.
+bool check_fragment_crc(const uint8_t *fragment, uint8_t len);
+/// The five address bytes the radio puts on the air for a serial-derived id.
+void radio_address_array(uint8_t address[5], uint64_t radio_id);
+/// The row of a model's byte table that holds one field, or nullptr when the model lacks it.
+const ByteAssign *find_assignment(const ByteAssign *table, uint8_t size, ChannelType type, ChannelNumber ch,
+                                  FieldId field);
+
 class HoymilesStats : public PollingComponent {
  public:
   explicit HoymilesStats(uint64_t serial, uint8_t model, uint8_t spi_host);

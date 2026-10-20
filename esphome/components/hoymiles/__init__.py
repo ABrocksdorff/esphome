@@ -21,6 +21,7 @@ from esphome.pins import (
 from esphome.types import ConfigType
 
 AUTO_LOAD = [sensor.DOMAIN]
+DEPENDENCIES = ["time"]
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "hoymiles"
 

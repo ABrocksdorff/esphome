@@ -207,8 +207,8 @@ static constexpr ByteAssign HERF_2CH_ASSIGN[] = {
 };
 constexpr uint8_t SIZE_HERF_2CH = static_cast<uint8_t>(sizeof(HERF_2CH_ASSIGN) / sizeof(HERF_2CH_ASSIGN[0]));
 
-static const ByteAssign *find_assignment(const ByteAssign *table, uint8_t size, ChannelType type, ChannelNumber ch,
-                                         FieldId field) {
+const ByteAssign *find_assignment(const ByteAssign *table, uint8_t size, ChannelType type, ChannelNumber ch,
+                                  FieldId field) {
   for (uint8_t i = 0; i < size; ++i) {
     if (table[i].type == type && table[i].ch == ch && table[i].field == field) {
       return &table[i];
@@ -217,7 +217,7 @@ static const ByteAssign *find_assignment(const ByteAssign *table, uint8_t size, 
   return nullptr;
 }
 
-static bool check_fragment_crc(const uint8_t *fragment, uint8_t len) {
+bool check_fragment_crc(const uint8_t *fragment, uint8_t len) {
   if (len == 0 || len > MAX_RF_PAYLOAD_SIZE) {
     return false;
   }
@@ -225,7 +225,7 @@ static bool check_fragment_crc(const uint8_t *fragment, uint8_t len) {
   return crc == fragment[len - 1];
 }
 
-static void radio_address_array(uint8_t address[5], uint64_t radio_id) {
+void radio_address_array(uint8_t address[5], uint64_t radio_id) {
   address[0] = static_cast<uint8_t>(radio_id & 0xff);
   address[1] = static_cast<uint8_t>((radio_id >> 8) & 0xff);
   address[2] = static_cast<uint8_t>((radio_id >> 16) & 0xff);
@@ -459,6 +459,7 @@ bool HoymilesStats::is_complete_transaction_() const {
   return true;
 }
 
+#if defined(USE_ARDUINO) && defined(USE_ESP32) && defined(USE_HOYMILES_RF24)
 void HoymilesStats::handle_timeout_() {
   if (this->fragment_last_id_ == 0) {
     if (this->resend_count_++ < MAX_RESEND_COUNT) {
@@ -513,6 +514,8 @@ void HoymilesStats::handle_timeout_() {
   this->retransmit_count_ = 0;
   this->reset_fragments_();
 }
+
+#endif
 
 float HoymilesStats::get_channel_field_(ChannelType type, uint8_t channel, FieldId field) {
   if (this->assignment_ == nullptr || !this->stats_valid_) {
