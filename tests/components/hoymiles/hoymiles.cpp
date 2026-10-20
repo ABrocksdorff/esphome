@@ -1,4 +1,5 @@
 #include <cstring>
+#include <string>
 #include <vector>
 
 #include <gtest/gtest.h>
@@ -16,6 +17,8 @@ constexpr uint64_t SERIAL = 0x112100000000ULL;
 constexpr uint64_t DTU_SERIAL = 0x1121ffffffffULL;
 constexpr uint8_t HEADER_SIZE = 10;
 constexpr uint8_t HM_1CH_STATS_SIZE = 30;
+constexpr uint8_t HM_4CH_STATS_SIZE = 62;
+constexpr uint8_t FRAGMENT_DATA_SIZE = 20;
 constexpr time_t DAY_ONE_EPOCH = 1767268800;  // 2026-01-01 12:00 UTC
 
 /// A clock the test drives; the component only ever reads now() from it.
@@ -51,6 +54,7 @@ class StatsProbe : public HoymilesStats {
   const ByteAssign *assignment() const { return this->assignment_; }
   uint8_t assignment_size() const { return this->assignment_size_; }
   uint8_t expected_stats_size() const { return this->expected_stats_size_; }
+  uint8_t dc_channel_count() const { return this->dc_channel_count_; }
   uint8_t stats_size() const { return this->stats_size_; }
   float max_daily_power() const { return this->max_daily_power_; }
   void set_max_daily_power(float value) { this->max_daily_power_ = value; }
@@ -67,12 +71,12 @@ std::vector<uint8_t> make_fragment(uint8_t id, bool last, const uint8_t *data, u
   return out;
 }
 
-void put_be16(std::array<uint8_t, HM_1CH_STATS_SIZE> &out, uint8_t at, uint16_t value) {
+void put_be16(uint8_t *out, uint8_t at, uint16_t value) {
   out[at] = static_cast<uint8_t>(value >> 8);
   out[at + 1] = static_cast<uint8_t>(value & 0xff);
 }
 
-void put_be32(std::array<uint8_t, HM_1CH_STATS_SIZE> &out, uint8_t at, uint32_t value) {
+void put_be32(uint8_t *out, uint8_t at, uint32_t value) {
   out[at] = static_cast<uint8_t>(value >> 24);
   out[at + 1] = static_cast<uint8_t>(value >> 16);
   out[at + 2] = static_cast<uint8_t>(value >> 8);
@@ -82,40 +86,40 @@ void put_be32(std::array<uint8_t, HM_1CH_STATS_SIZE> &out, uint8_t at, uint32_t 
 /// A HM-300/350/400-1T statistics payload with a value in every field of the model table.
 std::array<uint8_t, HM_1CH_STATS_SIZE> build_payload() {
   std::array<uint8_t, HM_1CH_STATS_SIZE> payload{};
-  put_be16(payload, 2, 3500);    // panel voltage    -> 350.0 V
-  put_be16(payload, 4, 1234);    // panel current    -> 12.34 A
-  put_be16(payload, 6, 400);     // panel power      -> 40.0 W
-  put_be32(payload, 8, 0x1617);  // panel total      -> 5.655 kWh
-  put_be16(payload, 12, 5432);   // panel daily      -> 5432.0 Wh
-  put_be16(payload, 14, 2311);   // ac voltage       -> 231.1 V
-  put_be16(payload, 16, 5003);   // grid frequency   -> 50.03 Hz
-  put_be16(payload, 18, 1987);   // ac power         -> 198.7 W
-  put_be16(payload, 20, 0xff88);  // reactive power, signed -> -12.0 var
-  put_be16(payload, 22, 872);    // ac current       -> 8.72 A
-  put_be16(payload, 24, 999);    // power factor     -> 0.999
-  put_be16(payload, 26, 427);    // temperature      -> 42.7 C
+  put_be16(payload.data(), 2, 3500);    // panel voltage    -> 350.0 V
+  put_be16(payload.data(), 4, 1234);    // panel current    -> 12.34 A
+  put_be16(payload.data(), 6, 400);     // panel power      -> 40.0 W
+  put_be32(payload.data(), 8, 0x1617);  // panel total      -> 5.655 kWh
+  put_be16(payload.data(), 12, 5432);   // panel daily      -> 5432.0 Wh
+  put_be16(payload.data(), 14, 2311);   // ac voltage       -> 231.1 V
+  put_be16(payload.data(), 16, 5003);   // grid frequency   -> 50.03 Hz
+  put_be16(payload.data(), 18, 1987);   // ac power         -> 198.7 W
+  put_be16(payload.data(), 20, 0xff88);  // reactive power, signed -> -12.0 var
+  put_be16(payload.data(), 22, 872);    // ac current       -> 8.72 A
+  put_be16(payload.data(), 24, 999);    // power factor     -> 0.999
+  put_be16(payload.data(), 26, 427);    // temperature      -> 42.7 C
   return payload;
 }
 
-/// Wraps the payload in two fragments, the last one carrying the response CRC16.
-/// A byte of the first fragment can be damaged afterwards to test the CRC check.
-void feed_response(StatsProbe &probe, const std::array<uint8_t, HM_1CH_STATS_SIZE> &payload,
-                   int corrupt_first_at = -1) {
-  uint16_t crc = 0xffff;
-  crc = crc16(payload.data(), 20, crc, 0xa001);
-  crc = crc16(payload.data() + 20, 10, crc, 0xa001);
-
-  std::vector<uint8_t> tail(payload.begin() + 20, payload.end());
-  tail.push_back(static_cast<uint8_t>(crc >> 8));
-  tail.push_back(static_cast<uint8_t>(crc & 0xff));
-
-  auto first = make_fragment(1, false, payload.data(), 20);
-  if (corrupt_first_at >= 0) {
-    first[HEADER_SIZE + static_cast<size_t>(corrupt_first_at)] ^= 0xff;  // damage after the CRCs were made
+/// Sends the payload as radio fragments of FRAGMENT_DATA_SIZE bytes, the last one carrying
+/// the response CRC16. A byte of the first fragment can be damaged to test the CRC check.
+void feed_response(StatsProbe &probe, const uint8_t *payload, uint8_t size, int corrupt_first_at = -1) {
+  const uint16_t crc = crc16(payload, size, 0xffff, 0xa001);
+  uint8_t id = 1;
+  for (uint8_t offset = 0; offset < size; offset += FRAGMENT_DATA_SIZE, ++id) {
+    const bool last = offset + FRAGMENT_DATA_SIZE >= size;
+    const uint8_t chunk = last ? static_cast<uint8_t>(size - offset) : FRAGMENT_DATA_SIZE;
+    std::vector<uint8_t> data(payload + offset, payload + offset + chunk);
+    if (last) {
+      data.push_back(static_cast<uint8_t>(crc >> 8));
+      data.push_back(static_cast<uint8_t>(crc & 0xff));
+    }
+    auto fragment = make_fragment(id, last, data.data(), static_cast<uint8_t>(data.size()));
+    if (id == 1 && corrupt_first_at >= 0) {
+      fragment[HEADER_SIZE + static_cast<size_t>(corrupt_first_at)] ^= 0xff;  // damage after the CRCs
+    }
+    probe.add_rx_fragment_(fragment.data(), static_cast<uint8_t>(fragment.size()));
   }
-  const auto last = make_fragment(2, true, tail.data(), static_cast<uint8_t>(tail.size()));
-  probe.add_rx_fragment_(first.data(), static_cast<uint8_t>(first.size()));
-  probe.add_rx_fragment_(last.data(), static_cast<uint8_t>(last.size()));
 }
 
 }  // namespace
@@ -184,6 +188,26 @@ TEST(FindAssignment, FindsAFieldOfTheModelAndMissesOneItLacks) {
             nullptr);
 }
 
+TEST(ModelTable, SizesThePacketAndThePanelCountForEachModel) {
+  struct Expectation {
+    uint8_t model;
+    uint8_t stats_size;
+    uint8_t channels;
+  };
+  constexpr Expectation EXPECTATIONS[] = {
+      {MODEL_HM_1CH, 30, 1},   {MODEL_HM_2CH, 42, 2},   {MODEL_HM_4CH, 62, 4},
+      {MODEL_HERF_1CH, 42, 1}, {MODEL_HERF_2CH, 42, 2}, {MODEL_HERF_4CH, 62, 4},
+  };
+  for (const auto &expectation : EXPECTATIONS) {
+    StatsProbe probe(expectation.model);
+    probe.assign_model_();
+    const std::string context = "model " + std::to_string(expectation.model);
+    EXPECT_NE(probe.assignment(), nullptr) << context;
+    EXPECT_EQ(probe.expected_stats_size(), expectation.stats_size) << context;
+    EXPECT_EQ(probe.dc_channel_count(), expectation.channels) << context;
+  }
+}
+
 TEST(Reassembly, TreatsTheTransactionAsIncompleteUntilTheLastFragment) {
   StatsProbe probe(MODEL_HM_1CH);
   probe.assign_model_();
@@ -203,7 +227,8 @@ TEST(Reassembly, TreatsTheTransactionAsIncompleteUntilTheLastFragment) {
 TEST(Response, DecodesEveryFieldOfTheModelTable) {
   StatsProbe probe(MODEL_HM_1CH);
   probe.assign_model_();
-  feed_response(probe, build_payload());
+  const auto payload = build_payload();
+  feed_response(probe, payload.data(), payload.size());
   ASSERT_TRUE(probe.finish_read());
   EXPECT_EQ(probe.stats_size(), HM_1CH_STATS_SIZE + 2);
 
@@ -224,7 +249,8 @@ TEST(Response, DecodesEveryFieldOfTheModelTable) {
 TEST(Response, SumsThePerChannelTotals) {
   StatsProbe probe(MODEL_HM_1CH);
   probe.assign_model_();
-  feed_response(probe, build_payload());
+  const auto payload = build_payload();
+  feed_response(probe, payload.data(), payload.size());
   ASSERT_TRUE(probe.finish_read());
 
   // The inverter-level power is the calculated sum of the panel inputs, one here.
@@ -234,8 +260,34 @@ TEST(Response, SumsThePerChannelTotals) {
 TEST(Response, RejectsACorruptedPayload) {
   StatsProbe probe(MODEL_HM_1CH);
   probe.assign_model_();
-  feed_response(probe, build_payload(), 8);
+  const auto payload = build_payload();
+  feed_response(probe, payload.data(), payload.size(), 8);
   EXPECT_FALSE(probe.finish_read());
+}
+
+TEST(Response, ReassemblesAFourChannelPacketAcrossFourFragments) {
+  StatsProbe probe(MODEL_HM_4CH);
+  probe.assign_model_();
+  std::array<uint8_t, HM_4CH_STATS_SIZE> payload{};
+  put_be16(payload.data(), 2, 3500);    // panel 0 voltage -> 350.0 V
+  put_be16(payload.data(), 24, 3400);   // panel 2 voltage -> 340.0 V
+  put_be16(payload.data(), 8, 400);     // panel 0 power   -> 40.0 W
+  put_be16(payload.data(), 10, 380);    // panel 1 power   -> 38.0 W
+  put_be16(payload.data(), 30, 360);    // panel 2 power   -> 36.0 W
+  put_be16(payload.data(), 32, 340);    // panel 3 power   -> 34.0 W
+  put_be16(payload.data(), 46, 2311);   // ac voltage      -> 231.1 V
+  put_be16(payload.data(), 50, 1480);   // ac power        -> 148.0 W
+  put_be16(payload.data(), 58, 431);    // temperature     -> 43.1 C
+  feed_response(probe, payload.data(), payload.size());
+  ASSERT_TRUE(probe.finish_read());
+  EXPECT_EQ(probe.stats_size(), HM_4CH_STATS_SIZE + 2);
+
+  EXPECT_FLOAT_EQ(probe.get_channel_field_(ChannelType::CHANNEL_TYPE_DC, 2, FieldId::FIELD_ID_UDC), 340.0f);
+  EXPECT_FLOAT_EQ(probe.get_channel_field_(ChannelType::CHANNEL_TYPE_AC, 0, FieldId::FIELD_ID_UAC), 231.1f);
+  EXPECT_FLOAT_EQ(probe.get_channel_field_(ChannelType::CHANNEL_TYPE_INV, 0, FieldId::FIELD_ID_T), 43.1f);
+  // The pair of a four input inverter shares one connector, and the total sums every panel.
+  EXPECT_FLOAT_EQ(probe.get_channel_field_(ChannelType::CHANNEL_TYPE_DC, 1, FieldId::FIELD_ID_UDC), 350.0f);
+  EXPECT_FLOAT_EQ(probe.get_channel_field_(ChannelType::CHANNEL_TYPE_INV, 0, FieldId::FIELD_ID_PDC), 148.0f);
 }
 
 TEST(Publish, SendsTheDecodedValuesToTheConfiguredSensors) {
@@ -245,7 +297,8 @@ TEST(Publish, SendsTheDecodedValuesToTheConfiguredSensors) {
   probe.set_time(&clock);
   sensor::Sensor ac_power;
   probe.set_ac_power(&ac_power);
-  feed_response(probe, build_payload());
+  const auto payload = build_payload();
+  feed_response(probe, payload.data(), payload.size());
   ASSERT_TRUE(probe.finish_read());
 
   probe.publish_sensors_();
