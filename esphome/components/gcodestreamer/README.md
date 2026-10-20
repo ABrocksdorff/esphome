@@ -62,16 +62,17 @@ and conditions.
 
 ### Control directives (sent from the TCP client, case-insensitive)
 
-Lines starting with `;` are interpreted as control commands, not GCode:
+Lines starting with `;` are interpreted as control commands, not GCode.
+Each toggle persists until the connection closes.
 
 | Directive | Effect |
 |---|---|
-| `;RELAYIN` / `;NORELAYIN` | Relay serial input echo to the client on/off |
-| `;RELAYOUT` / `;NORELAYOUT` | Relay serial output to the client on/off |
-| `;DEBUG` / `;NODEBUG` | Verbose protocol debug logging on/off |
-| `;QUIET` / `;NOQUIET` | Suppress regular protocol chatter |
+| `;RELAYIN` / `;NORELAYIN` | Prepend each printer response sent to the client with an extra `<ms> recv <line>` echo line |
+| `;RELAYOUT` / `;NORELAYOUT` | Echo every command sent to the printer back to the client as `<ms> send <line>` |
+| `;DEBUG` / `;NODEBUG` | Send a `<ms> dbug bs N qs N fh N ...` heartbeat to the client every 5 s |
+| `;QUIET` / `;NOQUIET` | Stop forwarding printer responses to the client (`;RELAYIN`/`;RELAYOUT` still work when enabled) |
 | `;EXIT` | Disconnect the TCP client (`Bye Bye`) |
-| `;NOEXIT` | Suppress the automatic idle-timeout disconnect (one-way; `;EXIT` still works) |
+| `;NOEXIT` | Suppress the automatic disconnect after 5 minutes of an idle, empty queue (one-way; `;EXIT` still works, and the "Printer off-line" close path is unaffected) |
 
 ## Implementation notes
 
@@ -85,5 +86,6 @@ Lines starting with `;` are interpreted as control commands, not GCode:
   `RX buffer full` warning fires.
 - A serial line longer than 95 characters is dropped with a
   `Serial line too long` warning.
-- `M117` (LCD status polling) responses are filtered out.
-- Free-heap statistics are included in debug output when `;DEBUG` is enabled.
+- `M117` (LCD message) commands sent by the client are filtered out and
+  never forwarded to the printer.
+- Free-heap statistics are included in the `;DEBUG` heartbeat.
