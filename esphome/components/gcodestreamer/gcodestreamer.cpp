@@ -50,9 +50,7 @@ void GCodeStreamer::setup() {
                 this->rx_len_ = 0;
                 this->rx_full_flag_ = false;
                 this->line_too_long_flag_ = false;
-                if (client != nullptr) {
-                  delete client;  // NOLINT
-                }
+                delete client;  // NOLINT
                 this->client_ = nullptr;
               },
               nullptr);
