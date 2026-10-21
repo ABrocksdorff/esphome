@@ -1,7 +1,9 @@
 rowing_machine:
   id: rower_test
   name: Rower
-  pin: 4
+  pin:
+    number: 4
+    mode: INPUT_PULLUP
   magnets: 6
   internal_filter: 2ms
   timeout: 5s
