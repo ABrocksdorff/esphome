@@ -204,22 +204,26 @@ static constexpr float TEST_MAX_DECELERATION = 0.995f;
 /// pulse produces, and drive the loop clock the component reads.
 class RowingProbe : public RowingMachine {
  public:
-  explicit RowingProbe(uint8_t magnets = 1, uint32_t filter_us = TEST_FILTER_US, uint32_t timeout_us = TEST_TIMEOUT_US)
-      : RowingMachine(filter_us, timeout_us, magnets, TEST_WHEEL_TRAVEL_M, TEST_POWER_MAGIC, TEST_MAX_DECELERATION) {
+  explicit RowingProbe(uint8_t magnets = 1, uint32_t filter_us = TEST_FILTER_US, uint32_t timeout_us = TEST_TIMEOUT_US,
+                       float max_deceleration = TEST_MAX_DECELERATION)
+      : RowingMachine(filter_us, timeout_us, magnets, TEST_WHEEL_TRAVEL_M, TEST_POWER_MAGIC, max_deceleration) {
     // setup() primes the drag model; the tests cannot run setup() because it needs a pin.
     this->init_drag_();
     // setup() also latches the idle pin level; the edge tests assume an idle-high sensor.
     this->pin_is_high_ = true;
   }
 
-  void feed_pulse(uint32_t now_ms, uint32_t pulse_width_ms) {
+  /// Leaves behind the state one accepted pulse produces: the width in microseconds, and
+  /// the same instant stamped in both clocks the handler writes.
+  void feed_pulse(uint32_t now_ms, uint32_t pulse_width_us) {
     const uint32_t pulses = this->total_pulses_ + 1;
     this->total_pulses_ = pulses;
-    this->pulse_width_ms_ = pulse_width_ms;
+    this->pulse_width_us_ = pulse_width_us;
     this->pin_is_high_ = false;
     this->has_detected_edge_ = true;
-    this->last_detected_edge_ms_ = now_ms;
+    this->last_detected_edge_us_ = now_ms * MICROSECONDS_PER_MILLISECOND;
     this->has_valid_low_edge_ = true;
+    this->last_valid_low_edge_us_ = now_ms * MICROSECONDS_PER_MILLISECOND;
     this->last_valid_low_edge_ms_ = now_ms;
   }
 
@@ -233,12 +237,14 @@ class RowingProbe : public RowingMachine {
   void set_next_target_m(uint32_t metres) { this->next_target_m_ = metres; }
   float distance_m() const { return this->distance_integrator_.result(); }
   float work_wh() const { return this->work_integrator_.result(); }
-  uint32_t filter_ms() const { return this->filter_ms_; }
-  uint32_t timeout_ms() const { return this->timeout_ms_; }
+  uint32_t filter_us() const { return this->filter_us_; }
+  uint32_t timeout_us() const { return this->timeout_us_; }
   uint8_t magnet_count() const { return this->magnets_; }
-  void edge(bool level, uint32_t now_ms) { RowingMachine::record_edge(this, level, now_ms); }
+  void edge(bool level, uint32_t now_us) {
+    RowingMachine::record_edge(this, level, now_us, now_us / MICROSECONDS_PER_MILLISECOND);
+  }
   uint32_t pulse_count() const { return this->total_pulses_; }
-  uint32_t measured_width_ms() const { return this->pulse_width_ms_; }
+  uint32_t measured_width_us() const { return this->pulse_width_us_; }
   float drive_length_ms() const { return this->drive_length_filter_.value(); }
   uint32_t stroke_count() const { return this->total_strokes_; }
   float flywheel_rpm() const { return this->avg_rpm_; }
@@ -258,7 +264,7 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   rower.set_drive_sensor(&drive);
   rower.set_release_sensor(&release);
 
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
   EXPECT_TRUE(rower.get_state());
   EXPECT_TRUE(drive.get_state());
@@ -267,7 +273,7 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
 
   // A falling rpm with a long enough drive ends the drive phase even with no force
   // curve entity configured; the pre-modern component ended it only when one was.
-  rower.feed_pulse(2600, 107);
+  rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
   EXPECT_FALSE(drive.get_state());
   EXPECT_TRUE(release.get_state());
@@ -275,12 +281,12 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   EXPECT_FLOAT_EQ(drive_length.get_state(), 1.0f);
   EXPECT_FALSE(stroke_rate.has_state());
 
-  rower.feed_pulse(4200, 90);
+  rower.feed_pulse(4200, 90000);
   rower.run_loop(4200);
   EXPECT_TRUE(drive.get_state());
   EXPECT_FALSE(release.get_state());
 
-  rower.feed_pulse(5800, 100);
+  rower.feed_pulse(5800, 100000);
   rower.run_loop(5800);
   EXPECT_FLOAT_EQ(strokes.get_state(), 1.0f);
   EXPECT_FLOAT_EQ(drive_length.get_state(), 2.0f);
@@ -317,7 +323,7 @@ TEST(RowingPhase, GapLongerThanTheTimeoutEndsTheSession) {
   rower.set_speed_sensor(&speed);
   rower.set_power_sensor(&power);
 
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
   EXPECT_TRUE(rower.get_state());
 
@@ -333,9 +339,9 @@ TEST(RowingPhase, TheGapAfterTheLastPulseEarnsNoDistance) {
   rower.set_distance_sensor(&distance);
   rower.set_work_sensor(&work);
 
-  rower.feed_pulse(1000, 1000);  // 60 rpm, about 1.2 m/s
+  rower.feed_pulse(1000, 1000000);  // 60 rpm, about 1.2 m/s
   rower.run_loop(1000);
-  rower.feed_pulse(2000, 1000);
+  rower.feed_pulse(2000, 1000000);
   rower.run_loop(2000);
   const float covered = rower.distance_m();
   const float spent = rower.work_wh();
@@ -355,13 +361,13 @@ TEST(RowingPhase, TheGapAfterTheLastPulseEarnsNoDistance) {
 TEST(RowingPhase, AQuietSensorLineIsNotReadAsAFreshPulse) {
   RowingProbe rower;
 
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
   EXPECT_TRUE(rower.get_state());
 
   // A pulse stamped just after the loop's own tick: the gap subtraction would wrap and
   // would end the session in the middle of a rowing spell.
-  rower.feed_pulse(1050, 100);
+  rower.feed_pulse(1050, 100000);
   rower.run_loop(1000);
   EXPECT_TRUE(rower.get_state());
   EXPECT_NEAR(rower.flywheel_rpm(), 600.0f, 0.01f);
@@ -373,19 +379,19 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
   rower.set_curve_sensor(&curve);
 
   // The release that opens the session starts the drive, and that is the first sample.
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
   EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0})");
 
   // The drive ends: the sample carries its pulses and its length, with the force left at
   // zero because the pull is over.
-  rower.feed_pulse(2600, 107);
+  rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
   EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0})");
 
   // The release ends: first the marker that opens the new drive, then the first sample of
   // that drive, whose force is positive because the pull is speeding the flywheel up.
-  rower.feed_pulse(4200, 90);
+  rower.feed_pulse(4200, 90000);
   rower.run_loop(4200);
   const std::string &resumed = curve.get_state();
   ASSERT_TRUE(resumed.starts_with(R"({"p":1,"ms":1600,"N":)"));
@@ -401,30 +407,30 @@ TEST(RowingPhase, DragIsOnlyTakenFromAReleaseThatKeptSlowingDown) {
   // One magnet and one pulse per phase: the release ends on the pulse right after the
   // drive ended, so both ends of the release read the same rpm and the rate is not a
   // deceleration at all. The drag keeps the value the boot seeded.
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  rower.feed_pulse(2600, 107);
+  rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
-  rower.feed_pulse(4200, 90);
+  rower.feed_pulse(4200, 90000);
   rower.run_loop(4200);
   EXPECT_EQ(rower.stroke_count(), 1u);
   EXPECT_NEAR(drag.get_state(), 300.0f, 0.01f);
 
   // A drive and a release that each last three pulses, so the release really does
   // measure a flywheel slowing down and the drag moves.
-  rower.feed_pulse(5200, 110);
+  rower.feed_pulse(5200, 110000);
   rower.run_loop(5200);
-  rower.feed_pulse(6200, 120);
+  rower.feed_pulse(6200, 120000);
   rower.run_loop(6200);
-  rower.feed_pulse(7200, 130);
+  rower.feed_pulse(7200, 130000);
   rower.run_loop(7200);
-  rower.feed_pulse(8200, 120);
+  rower.feed_pulse(8200, 120000);
   rower.run_loop(8200);
   EXPECT_NEAR(rower.flywheel_rpm(), 60000.0f / 120.0f, 0.01f);
 
   // The drag figure travels with the stroke statistics, which are published when the
   // drive that the release just opened comes to an end.
-  rower.feed_pulse(9200, 125);
+  rower.feed_pulse(9200, 125000);
   rower.run_loop(9200);
 
   const float release_start_rpm = 60000.0f / 110.0f;  // the pulse that ended the drive
@@ -438,13 +444,13 @@ TEST(RowingPhase, DragIsOnlyTakenFromAReleaseThatKeptSlowingDown) {
 TEST(RowingPhase, RpmReadingIsFlooredAtWhatTheDragModelAllows) {
   RowingProbe rower;
 
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
   EXPECT_NEAR(rower.flywheel_rpm(), 600.0f, 0.01f);
 
   // A ten times longer pulse is 60 rpm, far below the drag floor for a second of coasting,
   // so the reading is held at the floor instead of falling that fast.
-  rower.feed_pulse(2000, 1000);
+  rower.feed_pulse(2000, 1000000);
   rower.run_loop(2000);
   EXPECT_NEAR(rower.measured_rpm(), 60.0f, 0.01f);
   const float floor_rpm = 0.995f * 600.0f * expf(DEFAULT_DRAG * 1000.0f);
@@ -453,14 +459,14 @@ TEST(RowingPhase, RpmReadingIsFlooredAtWhatTheDragModelAllows) {
 
 TEST(RowingSettings, ConstructorFloorsThePeriodsAndClampsTheMagnetCount) {
   RowingProbe none(0, 0, 0);
-  EXPECT_EQ(none.filter_ms(), MIN_FILTER_MS);
-  EXPECT_EQ(none.timeout_ms(), MIN_TIMEOUT_MS);
+  EXPECT_EQ(none.filter_us(), MIN_FILTER_US);
+  EXPECT_EQ(none.timeout_us(), MIN_TIMEOUT_US);
   EXPECT_EQ(none.magnet_count(), MIN_MAGNETS);
 
-  RowingProbe many(200, 5000, 60000000);
+  RowingProbe many(200, 5000, 900000000);
   EXPECT_EQ(many.magnet_count(), MAX_MAGNETS);
-  EXPECT_EQ(many.filter_ms(), 5u);
-  EXPECT_EQ(many.timeout_ms(), 60000u);
+  EXPECT_EQ(many.filter_us(), 5000u);
+  EXPECT_EQ(many.timeout_us(), 900000000u);  // the schema's 15 minute ceiling
 }
 
 TEST(RowingPhase, ResetClearsTheSessionWithoutBreakingStrokeCounts) {
@@ -469,9 +475,9 @@ TEST(RowingPhase, ResetClearsTheSessionWithoutBreakingStrokeCounts) {
   rower.set_strokes_sensor(&strokes);
   rower.set_drive_length_sensor(&drive_length);
 
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  rower.feed_pulse(2600, 100);
+  rower.feed_pulse(2600, 100000);
   rower.run_loop(2600);
   rower.reset();
   EXPECT_FLOAT_EQ(strokes.get_state(), 0.0f);
@@ -480,7 +486,7 @@ TEST(RowingPhase, ResetClearsTheSessionWithoutBreakingStrokeCounts) {
 
   // The stroke in progress is re-anchored at the last pulse, so this drive counts one
   // pulse; the flywheel counter itself is not zeroed, so no difference wraps around.
-  rower.feed_pulse(3200, 107);
+  rower.feed_pulse(3200, 107000);
   rower.run_loop(3200);
   EXPECT_FLOAT_EQ(drive_length.get_state(), 1.0f);
   EXPECT_EQ(rower.pulse_count(), 3u);
@@ -492,16 +498,16 @@ TEST(RowingPhase, SplitTargetKeepsCountingPastSixtyFiveThousandMetres) {
   rower.set_target_sensor(&target);
   rower.set_next_target_m(65000);
 
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  rower.feed_pulse(6001000, 100);
+  rower.feed_pulse(6001000, 100000);
   rower.run_loop(6001000);
   // 600 rpm over 6000 s from a stop: (1.727876 m per revolution / 60) * 600 rpm *
   // cbrt(0.3) = 11.57 m/s, so the wheel travel is scaled to per-second exactly once.
   EXPECT_NEAR(rower.distance_m(), 34701.0f, 100.0f);
   EXPECT_EQ(target.get_state(), "");
 
-  rower.feed_pulse(12001000, 100);
+  rower.feed_pulse(12001000, 100000);
   rower.run_loop(12001000);
   EXPECT_EQ(target.get_state(), R"({"m":65000,"ms":12000000})");
   EXPECT_EQ(rower.next_target_m(), 65500u);
@@ -513,50 +519,50 @@ TEST(RowingEdge, CountsOnePulsePerRevolutionAndMeasuresTheWidth) {
   rower.edge(false, 0);
   EXPECT_EQ(rower.pulse_count(), 0u);
   // The sensor is idle high, so the first rising edge looks like the accepted level.
-  rower.edge(true, 100);
+  rower.edge(true, 100000);
   EXPECT_EQ(rower.pulse_count(), 0u);
 
-  rower.edge(false, 1000);
+  rower.edge(false, 1000000);
   EXPECT_EQ(rower.pulse_count(), 1u);
-  EXPECT_EQ(rower.measured_width_ms(), 0u);
-  rower.edge(true, 1100);
+  EXPECT_EQ(rower.measured_width_us(), 0u);
+  rower.edge(true, 1100000);
   EXPECT_EQ(rower.pulse_count(), 1u);
 
   // Two low edges 1100 ms apart, then the widths are taken between matching edges, which
   // is the true 1000 ms revolution period.
-  rower.edge(false, 2000);
+  rower.edge(false, 2000000);
   EXPECT_EQ(rower.pulse_count(), 2u);
-  EXPECT_EQ(rower.measured_width_ms(), 1100u);
-  rower.edge(true, 2100);
-  rower.edge(false, 3000);
+  EXPECT_EQ(rower.measured_width_us(), 1100000u);
+  rower.edge(true, 2100000);
+  rower.edge(false, 3000000);
   EXPECT_EQ(rower.pulse_count(), 3u);
-  EXPECT_EQ(rower.measured_width_ms(), 1000u);
+  EXPECT_EQ(rower.measured_width_us(), 1000000u);
 }
 
 TEST(RowingEdge, BounceBackToTheStableLevelIsIgnored) {
   RowingProbe rower;
 
   rower.edge(false, 0);
-  rower.edge(true, 1);
-  rower.edge(true, 2);
+  rower.edge(true, 1000);
+  rower.edge(true, 2000);
   EXPECT_EQ(rower.pulse_count(), 0u);
 
-  rower.edge(false, 1000);
+  rower.edge(false, 1000000);
   EXPECT_EQ(rower.pulse_count(), 1u);
 }
 
 TEST(RowingEdge, LevelChangeShorterThanTheFilterIsNotAPulse) {
   RowingProbe rower;
 
-  // A 1 ms blip: the falling edge is seen, but the level never holds for the 2 ms filter.
+  // A 3 ms blip: the falling edge is seen, but the level never holds for the 2 ms filter.
   rower.edge(false, 0);
-  rower.edge(true, 1);
-  rower.edge(false, 2);
-  rower.edge(false, 3);
+  rower.edge(true, 1000);
+  rower.edge(false, 2000);
+  rower.edge(false, 3000);
   EXPECT_EQ(rower.pulse_count(), 0u);
 
-  rower.edge(true, 1000);
-  rower.edge(false, 1001);
+  rower.edge(true, 1000000);
+  rower.edge(false, 1001000);
   EXPECT_EQ(rower.pulse_count(), 1u);
 }
 
@@ -570,11 +576,11 @@ TEST(RowingPhase, ResetWhileRunningKeepsTheSessionLive) {
   rower.set_drive_sensor(&drive);
   rower.set_release_sensor(&release);
 
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  rower.feed_pulse(2600, 107);
+  rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
-  rower.feed_pulse(4200, 90);
+  rower.feed_pulse(4200, 90000);
   rower.run_loop(4200);
   EXPECT_TRUE(rower.running());
   EXPECT_TRUE(drive.get_state());
@@ -591,7 +597,7 @@ TEST(RowingPhase, ResetWhileRunningKeepsTheSessionLive) {
 
   // The drive in progress is measured from the last pulse before the reset, not from the
   // one that started it.
-  rower.feed_pulse(7000, 120);
+  rower.feed_pulse(7000, 120000);
   rower.run_loop(7000);
   EXPECT_NEAR(rower.drive_length_ms(), 2800.0f, 1.0f);
   EXPECT_FLOAT_EQ(drive_length.get_state(), 1.0f);
@@ -604,7 +610,7 @@ TEST(RowingPhase, ResetWhileStoppedReportsTheStoppedStates) {
   rower.set_speed_sensor(&speed);
   rower.set_strokes_sensor(&strokes);
 
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
   rower.run_loop(7000);
   rower.run_loop(7001);
@@ -623,18 +629,18 @@ TEST(RowingPhase, FirstStrokeNeedsACompleteCycle) {
 
   // The release phase that a session starts in has no drive behind it, so it is not
   // counted as a stroke.
-  rower.feed_pulse(1000, 100);
+  rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
   EXPECT_EQ(rower.stroke_count(), 0u);
-  rower.feed_pulse(2600, 107);
+  rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
   EXPECT_EQ(rower.stroke_count(), 0u);
 
   // The drive and the release are both measured now, so this is one stroke.
-  rower.feed_pulse(4200, 90);
+  rower.feed_pulse(4200, 90000);
   rower.run_loop(4200);
   EXPECT_EQ(rower.stroke_count(), 1u);
-  rower.feed_pulse(5800, 100);
+  rower.feed_pulse(5800, 100000);
   rower.run_loop(5800);
   EXPECT_FLOAT_EQ(strokes.get_state(), 1.0f);
 }
@@ -643,11 +649,26 @@ TEST(RowingPhase, SixMagnetRpmIsFilteredFromTheFirstPulse) {
   // The component decides whether to filter the rpm reading from the magnet count in the
   // constructor, so a test that never runs setup() still gets the filtered path.
   RowingProbe rower(6);
-  rower.feed_pulse(1000, 100);  // 100 rpm
+  rower.feed_pulse(1000, 100000);  // 100 rpm
   rower.run_loop(1000);
-  rower.feed_pulse(1300, 105);  // 95.24 rpm, a drop the drag model allows
+  rower.feed_pulse(1300, 105000);  // 95.24 rpm, a drop the drag model allows
   rower.run_loop(1300);
   EXPECT_NEAR(rower.flywheel_rpm(), 0.6f * 95.238f + 0.4f * 100.0f, 0.05f);
+}
+
+TEST(RowingPhase, PulseWidthIsReadToTheMicrosecond) {
+  // A fast flywheel with the deceleration clamp off, to show what the microsecond clock
+  // buys: 400 us off a 15 ms revolution is a hundred rpm, and a millisecond clock would
+  // have rounded both readings to the same width.
+  RowingProbe rower(1, TEST_FILTER_US, TEST_TIMEOUT_US, 0.0f);
+
+  rower.feed_pulse(1000, 15000);
+  rower.run_loop(1000);
+  EXPECT_NEAR(rower.flywheel_rpm(), 4000.0f, 0.01f);
+
+  rower.feed_pulse(1016, 15400);
+  rower.run_loop(1016);
+  EXPECT_NEAR(rower.flywheel_rpm(), 3896.1f, 0.1f);
 }
 
 TEST(RowingPhase, NextSessionStartsFromItsOwnFlywheelReadings) {
@@ -655,9 +676,9 @@ TEST(RowingPhase, NextSessionStartsFromItsOwnFlywheelReadings) {
   sensor::Sensor speed;
   rower.set_speed_sensor(&speed);
 
-  rower.feed_pulse(1000, 100);  // 100 rpm
+  rower.feed_pulse(1000, 100000);  // 100 rpm
   rower.run_loop(1000);
-  rower.feed_pulse(1300, 100);
+  rower.feed_pulse(1300, 100000);
   rower.run_loop(1300);
   rower.run_loop(7000);
   rower.run_loop(7001);
@@ -665,10 +686,10 @@ TEST(RowingPhase, NextSessionStartsFromItsOwnFlywheelReadings) {
 
   // A much slower flywheel: the averaged reading must be the new rpm alone, not four
   // tenths of the previous session's value on top of it.
-  rower.feed_pulse(20000, 1000);  // 10 rpm
+  rower.feed_pulse(20000, 1000000);  // 10 rpm
   rower.run_loop(20000);
   EXPECT_FLOAT_EQ(rower.flywheel_rpm(), 10.0f);
-  rower.feed_pulse(21000, 1000);
+  rower.feed_pulse(21000, 1000000);
   rower.run_loop(21000);
   EXPECT_FLOAT_EQ(rower.flywheel_rpm(), 10.0f);
   // The session's first pulse reports no speed, so the drag-adjusted reading is checked

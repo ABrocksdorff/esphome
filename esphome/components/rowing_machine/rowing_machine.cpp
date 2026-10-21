@@ -25,12 +25,14 @@ void RowingMachine::loop() {
   this->tick_ms_ = now;
 
   // The edge state below belongs to the interrupt handler; this loop only reads it.
+  const uint32_t low_edge_us = this->last_valid_low_edge_us_;
   const uint32_t low_edge_ms = this->last_valid_low_edge_ms_;
-  const bool new_pulse = this->low_edge_dedupe_.next(low_edge_ms);
+  const bool new_pulse = this->low_edge_dedupe_.next(low_edge_us);
 
   // A pulse stamped after this tick is not a gap, so the subtraction is guarded against
   // wrapping into an enormous silence that would end a rowing spell.
-  if (this->has_valid_low_edge_ && low_edge_ms <= now && now - low_edge_ms > this->timeout_ms_) {
+  if (this->has_valid_low_edge_ && low_edge_ms <= now &&
+      now - low_edge_ms > this->timeout_us_ / MICROSECONDS_PER_MILLISECOND) {
     ESP_LOGD(TAG, "No pulse for %" PRIu32 " ms, assuming stopped", now - low_edge_ms);
     if (this->is_running_) {
       this->avg_rpm_ = 0.0f;
@@ -44,19 +46,19 @@ void RowingMachine::loop() {
   }
 
   this->edge_ms_ = low_edge_ms;
-  this->edge_pulse_width_ms_ = this->pulse_width_ms_;
+  this->edge_pulse_width_us_ = this->pulse_width_us_;
   this->edge_delta_t_ms_ = this->edge_ms_ - this->last_edge_ms_;
   this->tick_delta_t_ms_ = now - this->last_tick_ms_;
   this->total_pulses_at_edge_ = this->total_pulses_;
 
-  if (this->edge_pulse_width_ms_ == 0) {
+  if (this->edge_pulse_width_us_ == 0) {
     // The first pulse since boot has no earlier edge to measure a width against, so there
     // is no flywheel speed to take from it yet.
     return;
   }
 
   this->raw_rpm_ =
-      static_cast<float>(MILLISECONDS_PER_MINUTE) / (static_cast<float>(this->edge_pulse_width_ms_) * this->magnets_);
+      static_cast<float>(MICROSECONDS_PER_MINUTE) / (static_cast<float>(this->edge_pulse_width_us_) * this->magnets_);
   this->clamped_rpm_ = this->raw_rpm_;
   this->clamp_rpm_();
   this->avg_rpm_ = this->filter_rpm_ ? this->rpm_filter_.apply(this->clamped_rpm_) : this->clamped_rpm_;
@@ -224,7 +226,7 @@ void RowingMachine::update_drag_(float start_rpm, float end_rpm, uint32_t durati
     ESP_LOGW(TAG, "Discarding drag value %.6f", -rate);
     return;
   }
-  if (this->verbose_ || duration_ms > this->timeout_ms_) {
+  if (this->verbose_ || duration_ms > this->timeout_us_ / MICROSECONDS_PER_MILLISECOND) {
     ESP_LOGD(TAG, "Drag value: %.6f", -rate);
   }
   if (to_filter) {
@@ -449,8 +451,9 @@ void RowingMachine::dump_config() {
   LOG_BINARY_SENSOR("", "Rowing Machine", this);
   LOG_PIN("  Pin: ", this->pin_);
   ESP_LOGCONFIG(TAG, "  Magnets: %u", this->magnets_);
-  ESP_LOGCONFIG(TAG, "  Filtering pulses shorter than %" PRIu32 " ms", this->filter_ms_);
-  ESP_LOGCONFIG(TAG, "  Assuming stopped after %" PRIu32 " ms without a pulse", this->timeout_ms_);
+  ESP_LOGCONFIG(TAG, "  Filtering pulses shorter than %" PRIu32 " µs", this->filter_us_);
+  ESP_LOGCONFIG(TAG, "  Assuming stopped after %" PRIu32 " ms without a pulse",
+                this->timeout_us_ / MICROSECONDS_PER_MILLISECOND);
   ESP_LOGCONFIG(TAG, "  Speed magic: %.4f", this->speed_magic_);
   ESP_LOGCONFIG(TAG, "  Power magic: %.4f", this->power_magic_);
   if (this->max_deceleration_ > 0.0f) {
@@ -467,18 +470,21 @@ void RowingMachine::dump_config() {
 }
 
 void IRAM_ATTR RowingMachine::gpio_intr(RowingMachine *machine) {
-  // Stamp first, so every measurement in the handler shares one point in time.
-  const uint32_t now = millis();
-  record_edge(machine, machine->isr_pin_.digital_read(), now);
+  // Both clocks are read first, so every measurement in the handler shares one instant.
+  // The two are kept apart on purpose: the microsecond counter rolls over every 71 minutes,
+  // so a gap in it is only ever measured against another microsecond stamp.
+  const uint32_t now_us = micros();
+  const uint32_t now_ms = millis();
+  record_edge(machine, machine->isr_pin_.digital_read(), now_us, now_ms);
 }
 
-void IRAM_ATTR RowingMachine::record_edge(RowingMachine *machine, bool level, uint32_t now) {
+void IRAM_ATTR RowingMachine::record_edge(RowingMachine *machine, bool level, uint32_t now_us, uint32_t now_ms) {
   // Ignore bouncing edges and leave the handler as early as possible.
   if (level == machine->pin_is_high_) {
     return;
   }
   // Only count an edge once the level has held for the configured filter time.
-  if (machine->has_detected_edge_ && (now - machine->last_detected_edge_ms_ > machine->filter_ms_)) {
+  if (machine->has_detected_edge_ && (now_us - machine->last_detected_edge_us_ > machine->filter_us_)) {
     if (level) {
       machine->pin_is_high_ = true;
     } else {
@@ -486,15 +492,16 @@ void IRAM_ATTR RowingMachine::record_edge(RowingMachine *machine, bool level, ui
       const uint32_t pulses = machine->total_pulses_ + 1;
       machine->total_pulses_ = pulses;
       if (machine->has_valid_low_edge_) {
-        machine->pulse_width_ms_ = machine->last_detected_edge_ms_ - machine->last_valid_low_edge_ms_;
+        machine->pulse_width_us_ = machine->last_detected_edge_us_ - machine->last_valid_low_edge_us_;
       }
       machine->has_valid_low_edge_ = true;
-      machine->last_valid_low_edge_ms_ = machine->last_detected_edge_ms_;
+      machine->last_valid_low_edge_us_ = machine->last_detected_edge_us_;
+      machine->last_valid_low_edge_ms_ = now_ms;
       machine->pin_is_high_ = false;
     }
   }
   machine->has_detected_edge_ = true;
-  machine->last_detected_edge_ms_ = now;
+  machine->last_detected_edge_us_ = now_us;
 }
 
 #endif  // USE_ESP32 || USE_ESP8266 || USE_HOST

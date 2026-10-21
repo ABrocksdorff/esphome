@@ -35,8 +35,8 @@ DEFAULT_SPEED_MAGIC = round(math.pi * 0.55, 6)
 DEFAULT_POWER_MAGIC = 2.8
 DEFAULT_MAX_DECELERATION = 0.995
 
-# Both periods are floored at a millisecond by the firmware and counted in microsecond
-# fields, so the schema rejects what it would otherwise quietly change.
+# Both periods are floored at a millisecond by the firmware, which times the flywheel edges
+# in microseconds, so the schema rejects what it would otherwise quietly change.
 MIN_FILTER_MS = 1
 MIN_TIMEOUT_MS = 1
 MAX_TIMEOUT_MINUTES = 15

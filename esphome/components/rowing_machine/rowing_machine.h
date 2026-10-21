@@ -28,12 +28,13 @@
 namespace esphome::rowing_machine {
 
 static constexpr uint32_t MICROSECONDS_PER_MILLISECOND = 1000;
+static constexpr uint32_t MICROSECONDS_PER_MINUTE = 60000000;
 static constexpr uint32_t MILLISECONDS_PER_SECOND = 1000;
 static constexpr uint32_t MILLISECONDS_PER_MINUTE = 60000;
 static constexpr uint32_t MILLISECONDS_PER_HOUR = 3600000;
 // The firmware floors both periods at a millisecond; __init__.py rejects less outright.
-static constexpr uint32_t MIN_FILTER_MS = 1;
-static constexpr uint32_t MIN_TIMEOUT_MS = 1;
+static constexpr uint32_t MIN_FILTER_US = MICROSECONDS_PER_MILLISECOND;
+static constexpr uint32_t MIN_TIMEOUT_US = MICROSECONDS_PER_MILLISECOND;
 static constexpr uint8_t MIN_MAGNETS = 1;
 static constexpr uint8_t MAX_MAGNETS = 64;  // the schema limit in __init__.py
 // A drive or a release must last this long before its rpm change ends the phase.
@@ -201,15 +202,16 @@ inline size_t format_target_json(char *buf, size_t size, uint32_t distance_m, ui
 /// its `sensor`, `binary_sensor` and `text_sensor` platforms.
 class RowingMachine : public binary_sensor::BinarySensor, public Component {
  public:
-  /// `filter_us` and `timeout_us` arrive as microsecond periods from the schema and
-  /// are converted to milliseconds here; both are clamped to at least one millisecond.
+  /// `filter_us` and `timeout_us` arrive as microsecond periods from the schema and are
+  /// clamped to at least one millisecond. Edges and pulse widths are timed in
+  /// microseconds; the session and its gaps are kept in milliseconds.
   /// `speed_magic` stays the metres per flywheel revolution it is configured as;
   /// `calc_speed` converts it to metres per second per rpm. One magnet gives a full
   /// revolution per pulse, so more magnets need their rpm average filtered.
   RowingMachine(uint32_t filter_us, uint32_t timeout_us, uint8_t magnets, float speed_magic, float power_magic,
                 float max_deceleration)
-      : filter_ms_(std::max(MIN_FILTER_MS, filter_us / MICROSECONDS_PER_MILLISECOND)),
-        timeout_ms_(std::max(MIN_TIMEOUT_MS, timeout_us / MICROSECONDS_PER_MILLISECOND)),
+      : filter_us_(std::max(MIN_FILTER_US, filter_us)),
+        timeout_us_(std::max(MIN_TIMEOUT_US, timeout_us)),
         magnets_(std::min(std::max(magnets, MIN_MAGNETS), MAX_MAGNETS)),
         speed_magic_(speed_magic),
         power_magic_(power_magic),
@@ -256,9 +258,10 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
 
  protected:
   static void gpio_intr(RowingMachine *machine);
-  /// The edge bookkeeping of the interrupt handler, taking the pin level and the timestamp
-  /// so the host tests can feed a pulse train directly.
-  static void record_edge(RowingMachine *machine, bool level, uint32_t now);
+  /// The edge bookkeeping of the interrupt handler, taking the pin level and both stamps of
+  /// this instant - microseconds for the pulse timing, milliseconds for the session gap the
+  /// loop measures - so the host tests can feed a pulse train directly.
+  static void record_edge(RowingMachine *machine, bool level, uint32_t now_us, uint32_t now_ms);
 
   void handle_running_();
   void handle_stopped_();
@@ -293,8 +296,8 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
 
   // settings
   InternalGPIOPin *pin_{nullptr};
-  const uint32_t filter_ms_;
-  const uint32_t timeout_ms_;
+  const uint32_t filter_us_;
+  const uint32_t timeout_us_;
   const uint8_t magnets_;
   const float speed_magic_;
   const float power_magic_;
@@ -306,11 +309,14 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
 
   HighFrequencyLoopRequester high_freq_;
 
-  // pulse input, written by the interrupt handler
+  // pulse input, written by the interrupt handler. Edges are timed in microseconds; the
+  // last accepted low edge carries a millisecond stamp too, so the loop can measure the
+  // gap against its own cached tick without wrapping at the microsecond counter's rollover.
   ISRInternalGPIOPin isr_pin_;
-  volatile uint32_t last_detected_edge_ms_{0};
+  volatile uint32_t last_detected_edge_us_{0};
+  volatile uint32_t last_valid_low_edge_us_{0};
   volatile uint32_t last_valid_low_edge_ms_{0};
-  volatile uint32_t pulse_width_ms_{0};
+  volatile uint32_t pulse_width_us_{0};
   volatile uint32_t total_pulses_{0};
   volatile bool pin_is_high_{false};
   volatile bool has_detected_edge_{false};
@@ -320,7 +326,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   // the pulse being processed
   uint32_t tick_ms_{0};
   uint32_t edge_ms_{0};
-  uint32_t edge_pulse_width_ms_{0};
+  uint32_t edge_pulse_width_us_{0};
   uint32_t edge_delta_t_ms_{0};
   uint32_t last_edge_ms_{0};
   uint32_t tick_delta_t_ms_{0};
