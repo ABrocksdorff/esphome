@@ -4,7 +4,11 @@
 #include <cstdint>
 #include <string>
 
+#include "esphome/components/binary_sensor/binary_sensor.h"
 #include "esphome/components/rowing_machine/rowing_machine.h"
+#include "esphome/components/sensor/sensor.h"
+#include "esphome/components/text_sensor/text_sensor.h"
+#include "esphome/core/application.h"
 
 namespace esphome::rowing_machine::testing {
 
@@ -176,7 +180,7 @@ TEST(FormatTargetJson, WritesThePassedSplit) {
   EXPECT_EQ(std::string(buf, len), R"({"m":500,"ms":1234})");
 }
 
-TEST(FormatTargetJson, DistancesAboveTheUint16RangeDoNotWrap) {
+TEST(FormatTargetJson, FormatsDistancesPastSixtyFiveThousandMetres) {
   char buf[TARGET_JSON_MAX_LEN];
   format_target_json(buf, sizeof(buf), 70000, 1);
   EXPECT_EQ(std::string(buf), R"({"m":70000,"ms":1})");
@@ -185,6 +189,173 @@ TEST(FormatTargetJson, DistancesAboveTheUint16RangeDoNotWrap) {
 TEST(FormatTargetJson, TooSmallBufferYieldsNothing) {
   char buf[4];
   EXPECT_EQ(format_target_json(buf, sizeof(buf), 500, 1234), 0u);
+}
+
+// --- stroke phase machine ---
+
+static constexpr uint32_t TEST_FILTER_US = 2000;
+static constexpr uint32_t TEST_TIMEOUT_US = 5000000;
+static constexpr float TEST_WHEEL_TRAVEL_M = 1.727876f;
+static constexpr float TEST_POWER_MAGIC = 2.8f;
+static constexpr float TEST_MAX_DECELERATION = 0.995f;
+
+/// gpio_intr() needs a real pin, so the tests leave behind the state one complete
+/// pulse produces, and drive the loop clock the component reads.
+class RowingProbe : public RowingMachine {
+ public:
+  RowingProbe()
+      : RowingMachine(TEST_FILTER_US, TEST_TIMEOUT_US, 1, TEST_WHEEL_TRAVEL_M, TEST_POWER_MAGIC,
+                      TEST_MAX_DECELERATION) {
+    // setup() primes the drag model; the tests cannot run setup() because it needs a pin.
+    this->init_drag_();
+  }
+
+  void feed_pulse(uint32_t now_ms, uint32_t pulse_width_ms) {
+    const uint32_t pulses = this->total_pulses_ + 1;
+    this->total_pulses_ = pulses;
+    this->pulse_width_ms_ = pulse_width_ms;
+    this->pin_is_high_ = false;
+    this->has_detected_edge_ = true;
+    this->last_detected_edge_ms_ = now_ms;
+    this->has_valid_low_edge_ = true;
+    this->last_valid_low_edge_ms_ = now_ms;
+  }
+
+  void run_loop(uint32_t now_ms) {
+    LoopBlockingGuard clock(this, nullptr, now_ms);
+    this->loop();
+  }
+
+  void publish_boot_states() { this->publish_initial_states_(); }
+  uint32_t next_target_m() const { return this->next_target_m_; }
+  void set_next_target_m(uint32_t metres) { this->next_target_m_ = metres; }
+  float distance_m() const { return this->distance_integrator_.result(); }
+};
+
+TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
+  RowingProbe rower;
+  sensor::Sensor strokes, drive_length, spm, div_ratio;
+  binary_sensor::BinarySensor drive, release;
+  rower.set_strokes_sensor(&strokes);
+  rower.set_drive_length_sensor(&drive_length);
+  rower.set_spm_sensor(&spm);
+  rower.set_div_ratio_sensor(&div_ratio);
+  rower.set_drive_sensor(&drive);
+  rower.set_release_sensor(&release);
+
+  rower.feed_pulse(1000, 100);
+  rower.run_loop(1000);
+  EXPECT_TRUE(rower.get_state());
+  EXPECT_TRUE(drive.get_state());
+  EXPECT_FALSE(release.get_state());
+  EXPECT_FALSE(strokes.has_state());
+
+  // A falling rpm with a long enough drive ends the drive phase even with no force
+  // curve entity configured; the pre-modern component ended it only when one was.
+  rower.feed_pulse(2600, 107);
+  rower.run_loop(2600);
+  EXPECT_FALSE(drive.get_state());
+  EXPECT_TRUE(release.get_state());
+  EXPECT_FLOAT_EQ(strokes.get_state(), 1.0f);
+  EXPECT_FLOAT_EQ(drive_length.get_state(), 1.0f);
+  EXPECT_FALSE(spm.has_state());
+
+  rower.feed_pulse(4200, 90);
+  rower.run_loop(4200);
+  EXPECT_TRUE(drive.get_state());
+  EXPECT_FALSE(release.get_state());
+
+  rower.feed_pulse(5800, 100);
+  rower.run_loop(5800);
+  EXPECT_FLOAT_EQ(strokes.get_state(), 2.0f);
+  EXPECT_FLOAT_EQ(drive_length.get_state(), 2.0f);
+  // The drive lengths averaged to 2080 ms and the release measured 1600 ms.
+  EXPECT_NEAR(spm.get_state(), 60000.0f / 3680.0f, 0.01f);
+  EXPECT_NEAR(div_ratio.get_state(), 1600.0f / 2080.0f, 0.01f);
+}
+
+TEST(RowingPhase, BootStatesReportAStoppedSession) {
+  RowingProbe rower;
+  binary_sensor::BinarySensor drive, release;
+  sensor::Sensor speed, drag, spm;
+  rower.set_drive_sensor(&drive);
+  rower.set_release_sensor(&release);
+  rower.set_speed_sensor(&speed);
+  rower.set_drag_sensor(&drag);
+  rower.set_spm_sensor(&spm);
+
+  rower.publish_boot_states();
+  EXPECT_TRUE(rower.has_state());
+  EXPECT_FALSE(rower.get_state());
+  EXPECT_TRUE(drive.has_state());
+  EXPECT_FALSE(drive.get_state());
+  EXPECT_TRUE(release.has_state());
+  EXPECT_FALSE(release.get_state());
+  EXPECT_FLOAT_EQ(speed.get_state(), 0.0f);
+  EXPECT_NEAR(drag.get_state(), 300.0f, 0.01f);
+  EXPECT_FALSE(spm.has_state());
+}
+
+TEST(RowingPhase, GapLongerThanTheTimeoutEndsTheSession) {
+  RowingProbe rower;
+  sensor::Sensor speed, power;
+  rower.set_speed_sensor(&speed);
+  rower.set_power_sensor(&power);
+
+  rower.feed_pulse(1000, 100);
+  rower.run_loop(1000);
+  EXPECT_TRUE(rower.get_state());
+
+  // The loop works from the pulse state copied at its start, so the timeout is only
+  // noticed on the pass after it expires.
+  rower.run_loop(7000);
+  rower.run_loop(7001);
+  EXPECT_FALSE(rower.get_state());
+  EXPECT_FLOAT_EQ(speed.get_state(), 0.0f);
+  EXPECT_FLOAT_EQ(power.get_state(), 0.0f);
+}
+
+TEST(RowingPhase, ResetClearsTheSessionWithoutBreakingStrokeCounts) {
+  RowingProbe rower;
+  sensor::Sensor strokes, drive_length;
+  rower.set_strokes_sensor(&strokes);
+  rower.set_drive_length_sensor(&drive_length);
+
+  rower.feed_pulse(1000, 100);
+  rower.run_loop(1000);
+  rower.feed_pulse(2600, 100);
+  rower.run_loop(2600);
+  rower.reset();
+  EXPECT_FLOAT_EQ(strokes.get_state(), 0.0f);
+  EXPECT_FLOAT_EQ(rower.distance_m(), 0.0f);
+  EXPECT_EQ(rower.next_target_m(), 500u);
+
+  // The pulse counter is deliberately kept, so the drive still measures two pulses
+  // instead of a difference around a zeroed counter.
+  rower.feed_pulse(3200, 107);
+  rower.run_loop(3200);
+  EXPECT_FLOAT_EQ(drive_length.get_state(), 2.0f);
+}
+
+TEST(RowingPhase, SplitTargetKeepsCountingPastSixtyFiveThousandMetres) {
+  RowingProbe rower;
+  text_sensor::TextSensor target;
+  rower.set_target_sensor(&target);
+  rower.set_next_target_m(65000);
+
+  rower.feed_pulse(1000, 100);
+  rower.run_loop(1000);
+  rower.feed_pulse(6001000, 100);
+  rower.run_loop(6001000);
+  // 600 rpm over 6000 s from a stop: (1.727876 m per revolution / 60) * 600 rpm *
+  // cbrt(0.3) = 11.57 m/s, so the wheel travel is scaled to per-second exactly once.
+  EXPECT_NEAR(rower.distance_m(), 34701.0f, 100.0f);
+  EXPECT_EQ(target.get_state(), "");
+
+  rower.feed_pulse(12001000, 100);
+  rower.run_loop(12001000);
+  EXPECT_EQ(target.get_state(), R"({"m":65000,"ms":12000000})");
+  EXPECT_EQ(rower.next_target_m(), 65500u);
 }
 
 }  // namespace esphome::rowing_machine::testing
