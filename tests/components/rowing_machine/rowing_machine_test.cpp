@@ -192,6 +192,60 @@ TEST(FormatTargetJson, TooSmallBufferYieldsNothing) {
   EXPECT_EQ(format_target_json(buf, sizeof(buf), 500, 1234), 0u);
 }
 
+// --- TimedEmaFilter ---
+
+TEST(TimedEmaFilter, FirstSampleStartsTheAverage) {
+  TimedEmaFilter filter(5000);
+  EXPECT_TRUE(std::isnan(filter.value()));
+  EXPECT_FLOAT_EQ(filter.apply(10.0f, 1000), 10.0f);
+}
+
+TEST(TimedEmaFilter, ForgetsAtATimeRateNotASampleRate) {
+  TimedEmaFilter filter(1000);
+  filter.apply(0.0f, 0);
+  // One tau closes two thirds of the gap, whatever the sample interval around it.
+  EXPECT_NEAR(filter.apply(10.0f, 1000), 10.0f * (1.0f - expf(-1.0f)), 0.01f);
+  EXPECT_NEAR(filter.apply(10.0f, 3000), 10.0f - 3.68f * expf(-2.0f), 0.01f);
+}
+
+TEST(TimedEmaFilter, TheSameAverageFromAnySampleRate) {
+  TimedEmaFilter often(5000);
+  TimedEmaFilter rarely(5000);
+  often.apply(0.0f, 0);
+  rarely.apply(0.0f, 0);
+  for (uint32_t t = 1000; t <= 20000; t += 1000) {
+    often.apply(10.0f, t);
+  }
+  for (uint32_t t = 5000; t <= 20000; t += 5000) {
+    rarely.apply(10.0f, t);
+  }
+  EXPECT_NEAR(often.value(), rarely.value(), 0.01f);
+  EXPECT_NEAR(rarely.value(), 10.0f * (1.0f - expf(-4.0f)), 0.01f);
+}
+
+TEST(TimedEmaFilter, SeedRestartsFromTheGivenValue) {
+  TimedEmaFilter filter(5000);
+  filter.apply(10.0f, 0);
+  filter.seed(5.0f, 2000);
+  EXPECT_FLOAT_EQ(filter.value(), 5.0f);
+  EXPECT_NEAR(filter.apply(25.0f, 7000), 5.0f + 20.0f * (1.0f - expf(-1.0f)), 0.01f);
+}
+
+TEST(TimedEmaFilter, NanSamplesAreIgnoredWithoutSpendingTheTimeConstant) {
+  TimedEmaFilter filter(5000);
+  filter.apply(10.0f, 0);
+  EXPECT_FLOAT_EQ(filter.apply(NAN, 5000), 10.0f);
+  EXPECT_NEAR(filter.apply(20.0f, 5000), 10.0f + 10.0f * (1.0f - expf(-1.0f)), 0.01f);
+}
+
+TEST(TimedEmaFilter, ResetLeavesNoAverage) {
+  TimedEmaFilter filter(5000);
+  filter.apply(10.0f, 0);
+  filter.reset();
+  EXPECT_TRUE(std::isnan(filter.value()));
+  EXPECT_FLOAT_EQ(filter.apply(4.0f, 9000), 4.0f);
+}
+
 // --- stroke phase machine ---
 
 static constexpr uint32_t TEST_FILTER_US = 2000;
@@ -733,6 +787,81 @@ TEST(RowingPhase, NextSessionReportsItsOwnSpeed) {
   EXPECT_LE(speed.get_state(), own_speed);
   // The rhythm of the last completed stroke is kept as history across the stop.
   EXPECT_GT(stroke_rate.get_state(), 0.0f);
+}
+
+TEST(RowingPhase, SpellReadingsSettleInsideTheSpeedSwing) {
+  RowingProbe rower;
+  sensor::Sensor speed, power;
+  rower.set_speed_sensor(&speed);
+  rower.set_power_sensor(&power);
+
+  // Twenty seconds of steady rowing at 60 rpm; the rpm wobbles so the strokes complete and
+  // the readings get published. The flywheel alternates between these two speeds, so a
+  // reading that belongs to this spell must sit between them.
+  float slowest = 0.0f;
+  float fastest = 0.0f;
+  for (uint32_t i = 0; i < 20; ++i) {
+    const uint32_t t = 1000 + i * 1000;
+    rower.feed_pulse(t, (i % 2 == 0) ? 900000u : 1300000u);
+    rower.run_loop(t);
+    const float raw = rower.raw_speed();
+    if (raw > 0.0f && (slowest == 0.0f || raw < slowest)) {
+      slowest = raw;
+    }
+    if (raw > fastest) {
+      fastest = raw;
+    }
+  }
+  const float mean = (slowest + fastest) / 2.0f;
+  EXPECT_GT(slowest, 0.0f);
+  EXPECT_GT(fastest, 1.2f * slowest);
+  EXPECT_NEAR(speed.get_state(), mean, 0.08f * mean);
+  EXPECT_GT(power.get_state(), 0.0f);
+}
+
+TEST(RowingPhase, SlowRowingSettlesInTheSameWallClockTime) {
+  RowingProbe rower;
+  sensor::Sensor speed;
+  rower.set_speed_sensor(&speed);
+
+  // The same twenty seconds at 20 rpm, so the pulses arrive three times more slowly. A
+  // smoothing set by a count of samples would still be climbing here.
+  float slowest = 0.0f;
+  float fastest = 0.0f;
+  for (uint32_t i = 0; i < 8; ++i) {
+    const uint32_t t = 1000 + i * 3000;
+    rower.feed_pulse(t, (i % 2 == 0) ? 2700000u : 3300000u);
+    rower.run_loop(t);
+    const float raw = rower.raw_speed();
+    if (raw > 0.0f && (slowest == 0.0f || raw < slowest)) {
+      slowest = raw;
+    }
+    if (raw > fastest) {
+      fastest = raw;
+    }
+  }
+  const float mean = (slowest + fastest) / 2.0f;
+  EXPECT_GT(slowest, 0.0f);
+  EXPECT_GT(fastest, 1.15f * slowest);
+  EXPECT_NEAR(speed.get_state(), mean, 0.08f * mean);
+}
+
+TEST(RowingPhase, FirstPulsesOfASpellReportTheirOwnPace) {
+  RowingProbe rower;
+  sensor::Sensor speed;
+  rower.set_speed_sensor(&speed);
+
+  // The pulse that opens a spell measures the quiet stretch before it, so the readings do
+  // not climb from zero: the first pulse with a usable width starts the average, and the
+  // drive that ends two pulses later already reports the pace the flywheel is doing.
+  rower.feed_pulse(1000, 3000000);  // 20 rpm, opens the spell
+  rower.run_loop(1000);
+  rower.feed_pulse(4000, 2900000);  // 20.7 rpm
+  rower.run_loop(4000);
+  rower.feed_pulse(7000, 3000000);  // the drive ends here and the readings are published
+  rower.run_loop(7000);
+  EXPECT_GT(speed.get_state(), 0.0f);
+  EXPECT_NEAR(speed.get_state(), rower.raw_speed(), 0.05f * rower.raw_speed());
 }
 
 }  // namespace esphome::rowing_machine::testing

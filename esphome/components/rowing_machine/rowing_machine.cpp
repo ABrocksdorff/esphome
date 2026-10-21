@@ -101,12 +101,15 @@ void RowingMachine::handle_running_() {
       this->high_freq_.start();
       ESP_LOGD(TAG, "High frequency loop requested");
     }
-    this->update_speed_raw_(0.0f, this->tick_ms_);
+    // The pulse that opens a spell measures the quiet stretch before it, so it carries no
+    // speed: the totals integrate from the stop and the readings start one pulse later.
+    this->update_speed_raw_(0.0f, this->tick_ms_, false);
     this->log_settings_();
     this->publish_state(true);
   } else {
     this->total_time_ms_ += this->tick_delta_t_ms_;
-    this->update_speed_raw_(calc_speed(this->avg_rpm_, this->speed_magic_, this->drag_filter_.value()), this->tick_ms_);
+    this->update_speed_raw_(calc_speed(this->avg_rpm_, this->speed_magic_, this->drag_filter_.value()), this->tick_ms_,
+                            true);
   }
 
   if (this->is_drive_phase_) {
@@ -141,7 +144,7 @@ void RowingMachine::handle_stopped_() {
   this->last_clamped_rpm_ = 0.0f;
   // The flywheel came to rest at the last pulse, so the silence up to this pass earns the
   // session no metres and no watt hours: the totals stop where the pulses did.
-  this->update_speed_raw_(0.0f, this->last_tick_ms_);
+  this->update_speed_raw_(0.0f, this->last_tick_ms_, false);
   this->set_drive_phase_(false);
   this->set_release_phase_(false);
   this->publish_speed_();
@@ -207,16 +210,20 @@ void RowingMachine::handle_release_phase_() {
   }
 }
 
-void RowingMachine::update_speed_raw_(float speed, uint32_t now_ms) {
+void RowingMachine::update_speed_raw_(float speed, uint32_t now_ms, bool smooth) {
   this->speed_raw_ = speed;
-  this->speed_filter_.apply(speed);
+  if (smooth) {
+    this->speed_filter_.apply(speed, now_ms);
+  }
   this->distance_integrator_.update(speed, now_ms);
-  this->update_power_raw_(calc_power(speed, this->power_magic_), now_ms);
+  this->update_power_raw_(calc_power(speed, this->power_magic_), now_ms, smooth);
 }
 
-void RowingMachine::update_power_raw_(float power, uint32_t now_ms) {
+void RowingMachine::update_power_raw_(float power, uint32_t now_ms, bool smooth) {
   this->power_raw_ = power;
-  this->power_filter_.apply(power);
+  if (smooth) {
+    this->power_filter_.apply(power, now_ms);
+  }
   this->work_integrator_.update(power, now_ms);
 }
 
@@ -423,8 +430,8 @@ void RowingMachine::reset() {
     // Still rowing: anchor the stroke in progress at the last pulse, seed the live averages
     // with the current values and re-publish instead of reporting the zeroed boot states.
     this->rpm_filter_.apply(this->clamped_rpm_);
-    this->speed_filter_.apply(this->speed_raw_);
-    this->power_filter_.apply(this->power_raw_);
+    this->speed_filter_.seed(this->speed_raw_, this->tick_ms_);
+    this->power_filter_.seed(this->power_raw_, this->tick_ms_);
     this->drive_in_ms_ = this->edge_ms_;
     this->drive_in_pulses_ = this->total_pulses_at_edge_;
     this->release_in_ms_ = this->edge_ms_;

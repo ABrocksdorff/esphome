@@ -55,8 +55,10 @@ static constexpr float DEFAULT_DRAG = -0.0003f;
 static constexpr float RPM_FILTER_ALPHA = 0.6f;
 static constexpr float DRAG_FILTER_ALPHA = 0.3f;
 static constexpr float DURATION_FILTER_ALPHA = 0.3f;
-static constexpr float SPEED_FILTER_ALPHA = 0.02f;
-static constexpr float POWER_FILTER_ALPHA = 0.02f;
+// Time constants of the live readings, in milliseconds. A drive and the release that
+// follows it swing the flywheel, so the reading is smoothed over about one stroke cycle.
+static constexpr uint32_t SPEED_SMOOTHING_MS = 5000;
+static constexpr uint32_t POWER_SMOOTHING_MS = 5000;
 // Worst case for the curve JSON is 48 characters (all fields at their extreme), plus the NUL.
 static constexpr size_t CURVE_JSON_MAX_LEN = 49;
 // Worst case for the target JSON is 32 characters, so two bytes are spare.
@@ -85,6 +87,46 @@ struct EmaFilter {
  protected:
   float alpha_;
   float value_{NAN};
+};
+
+/// Exponential moving average that forgets at a rate set in time rather than in samples, so
+/// the smoothing of a reading does not change with the pulse rate or the magnet count.
+///
+/// `tau_ms` is the time constant: one tau after a step change the average still holds two
+/// thirds of the old value.
+struct TimedEmaFilter {
+  explicit TimedEmaFilter(uint32_t tau_ms) : tau_ms_(tau_ms) {}
+
+  /// Forget the accumulated value; the next sample starts it again.
+  void reset() { this->value_ = NAN; }
+  /// Start the average over at `sample`, measured at `now_ms`.
+  void seed(float sample, uint32_t now_ms) {
+    this->value_ = sample;
+    this->last_ms_ = now_ms;
+  }
+  /// Push the average towards `sample`, taken `now_ms` minus the previous sample's instant
+  /// later, and return the new average. The first sample after a reset starts the average.
+  float apply(float sample, uint32_t now_ms) {
+    if (std::isnan(sample)) {
+      return this->value_;
+    }
+    if (std::isnan(this->value_)) {
+      this->seed(sample, now_ms);
+    } else {
+      const float dt = static_cast<float>(now_ms - this->last_ms_);
+      const float alpha = 1.0f - expf(-dt / static_cast<float>(this->tau_ms_));
+      this->value_ = (alpha * sample) + ((1.0f - alpha) * this->value_);
+      this->last_ms_ = now_ms;
+    }
+    return this->value_;
+  }
+  /// NAN while no sample has been applied.
+  float value() const { return this->value_; }
+
+ protected:
+  uint32_t tau_ms_;
+  float value_{NAN};
+  uint32_t last_ms_{0};
 };
 
 /// Trapezoidal integrator of a value stream, over time between its own updates.
@@ -271,8 +313,11 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
 
   /// `now_ms` is when the reading applies: the totals integrate up to that point, so the
   /// stop pass passes the last pulse rather than the pass that noticed the silence.
-  void update_speed_raw_(float speed, uint32_t now_ms);
-  void update_power_raw_(float power, uint32_t now_ms);
+  /// `smooth` is false for the pulse that opens a spell and for the stop pass: the width of
+  /// such a pulse spans the quiet stretch beside it, so it carries no speed worth smoothing,
+  /// and the readings start again with the first pulse that does.
+  void update_speed_raw_(float speed, uint32_t now_ms, bool smooth);
+  void update_power_raw_(float power, uint32_t now_ms, bool smooth);
   void update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter);
   void init_drag_();
 
@@ -341,8 +386,8 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   float last_clamped_rpm_{0.0f};
   EmaFilter rpm_filter_{RPM_FILTER_ALPHA};
   EmaFilter drag_filter_{DRAG_FILTER_ALPHA};
-  EmaFilter speed_filter_{SPEED_FILTER_ALPHA};
-  EmaFilter power_filter_{POWER_FILTER_ALPHA};
+  TimedEmaFilter speed_filter_{SPEED_SMOOTHING_MS};
+  TimedEmaFilter power_filter_{POWER_SMOOTHING_MS};
   EmaFilter drive_length_filter_{DURATION_FILTER_ALPHA};
   EmaFilter release_length_filter_{DURATION_FILTER_ALPHA};
   float speed_raw_{0.0f};
