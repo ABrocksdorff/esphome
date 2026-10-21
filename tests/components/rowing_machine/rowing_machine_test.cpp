@@ -232,7 +232,7 @@ class RowingProbe : public RowingMachine {
   uint32_t next_target_m() const { return this->next_target_m_; }
   void set_next_target_m(uint32_t metres) { this->next_target_m_ = metres; }
   float distance_m() const { return this->distance_integrator_.result(); }
-  void edge(bool level, uint32_t now_ms) { this->record_edge_(this, level, now_ms); }
+  void edge(bool level, uint32_t now_ms) { RowingMachine::record_edge(this, level, now_ms); }
   uint32_t pulse_count() const { return this->total_pulses_; }
   uint32_t measured_width_ms() const { return this->pulse_width_ms_; }
   float drive_length_ms() const { return this->drive_length_filter_.value(); }

@@ -257,7 +257,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   static void gpio_intr(RowingMachine *machine);
   /// The edge bookkeeping of the interrupt handler, taking the pin level and the timestamp
   /// so the host tests can feed a pulse train directly.
-  static void record_edge_(RowingMachine *machine, bool level, uint32_t now);
+  static void record_edge(RowingMachine *machine, bool level, uint32_t now);
 
   void handle_running_();
   void handle_stopped_();

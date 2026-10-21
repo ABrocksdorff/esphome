@@ -467,10 +467,10 @@ void RowingMachine::dump_config() {
 void IRAM_ATTR RowingMachine::gpio_intr(RowingMachine *machine) {
   // Stamp first, so every measurement in the handler shares one point in time.
   const uint32_t now = millis();
-  record_edge_(machine, machine->isr_pin_.digital_read(), now);
+  record_edge(machine, machine->isr_pin_.digital_read(), now);
 }
 
-void IRAM_ATTR RowingMachine::record_edge_(RowingMachine *machine, bool level, uint32_t now) {
+void IRAM_ATTR RowingMachine::record_edge(RowingMachine *machine, bool level, uint32_t now) {
   // Ignore bouncing edges and leave the handler as early as possible.
   if (level == machine->pin_is_high_) {
     return;
