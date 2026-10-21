@@ -24,34 +24,34 @@ void RowingMachine::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   this->tick_ms_ = now;
 
-  // Copy the values the interrupt handler writes so the arithmetic below cannot
-  // see a half-updated set, which could overflow into a nonsense stroke.
-  const uint32_t last_valid_low_edge_ms = this->last_valid_low_edge_ms_;
-  const bool has_valid_low_edge = this->has_valid_low_edge_;
+  // The edge state below belongs to the interrupt handler; this loop only reads it.
+  const uint32_t low_edge_ms = this->last_valid_low_edge_ms_;
+  const bool new_pulse = this->low_edge_dedupe_.next(low_edge_ms);
 
-  if (has_valid_low_edge && (now - last_valid_low_edge_ms > this->timeout_ms_)) {
-    ESP_LOGD(TAG, "No pulse for %" PRIu32 " ms, assuming stopped", now - last_valid_low_edge_ms);
-    this->pulse_width_ms_ = 0;
-    this->last_detected_edge_ms_ = 0;
-    this->last_valid_low_edge_ms_ = 0;
-    this->has_detected_edge_ = false;
-    this->has_valid_low_edge_ = false;
-  }
-
-  if (!this->low_edge_dedupe_.next(last_valid_low_edge_ms)) {
+  // A pulse stamped after this tick is not a gap, so the subtraction is guarded against
+  // wrapping into an enormous silence that would end a rowing spell.
+  if (this->has_valid_low_edge_ && low_edge_ms <= now && now - low_edge_ms > this->timeout_ms_) {
+    ESP_LOGD(TAG, "No pulse for %" PRIu32 " ms, assuming stopped", now - low_edge_ms);
+    if (this->is_running_) {
+      this->avg_rpm_ = 0.0f;
+      this->handle_stopped_();
+    }
     return;
   }
 
-  this->edge_ms_ = last_valid_low_edge_ms;
+  if (!new_pulse) {
+    return;
+  }
+
+  this->edge_ms_ = low_edge_ms;
   this->edge_pulse_width_ms_ = this->pulse_width_ms_;
   this->edge_delta_t_ms_ = this->edge_ms_ - this->last_edge_ms_;
   this->tick_delta_t_ms_ = now - this->last_tick_ms_;
   this->total_pulses_at_edge_ = this->total_pulses_;
 
   if (this->edge_pulse_width_ms_ == 0) {
-    // No pulse width means the flywheel has stopped turning.
-    this->avg_rpm_ = 0.0f;
-    this->handle_stopped_();
+    // The first pulse since boot has no earlier edge to measure a width against, so there
+    // is no flywheel speed to take from it yet.
     return;
   }
 
@@ -99,12 +99,12 @@ void RowingMachine::handle_running_() {
       this->high_freq_.start();
       ESP_LOGD(TAG, "High frequency loop requested");
     }
-    this->update_speed_raw_(0.0f);
+    this->update_speed_raw_(0.0f, this->tick_ms_);
     this->log_settings_();
     this->publish_state(true);
   } else {
     this->total_time_ms_ += this->tick_delta_t_ms_;
-    this->update_speed_raw_(calc_speed(this->avg_rpm_, this->speed_magic_, this->drag_filter_.value()));
+    this->update_speed_raw_(calc_speed(this->avg_rpm_, this->speed_magic_, this->drag_filter_.value()), this->tick_ms_);
   }
 
   if (this->is_drive_phase_) {
@@ -134,7 +134,9 @@ void RowingMachine::handle_stopped_() {
   this->rpm_filter_.reset();
   this->last_avg_rpm_ = 0.0f;
   this->last_clamped_rpm_ = 0.0f;
-  this->update_speed_raw_(0.0f);
+  // The flywheel came to rest at the last pulse, so the silence up to this pass earns the
+  // session no metres and no watt hours: the totals stop where the pulses did.
+  this->update_speed_raw_(0.0f, this->last_tick_ms_);
   this->set_drive_phase_(false);
   this->set_release_phase_(false);
   this->publish_speed_(false);
@@ -200,17 +202,17 @@ void RowingMachine::handle_release_phase_() {
   }
 }
 
-void RowingMachine::update_speed_raw_(float speed) {
+void RowingMachine::update_speed_raw_(float speed, uint32_t now_ms) {
   this->speed_raw_ = speed;
   this->speed_filter_.apply(speed);
-  this->distance_integrator_.update(speed, this->tick_ms_);
-  this->update_power_raw_(calc_power(speed, this->power_magic_));
+  this->distance_integrator_.update(speed, now_ms);
+  this->update_power_raw_(calc_power(speed, this->power_magic_), now_ms);
 }
 
-void RowingMachine::update_power_raw_(float power) {
+void RowingMachine::update_power_raw_(float power, uint32_t now_ms) {
   this->power_raw_ = power;
   this->power_filter_.apply(power);
-  this->work_integrator_.update(power, this->tick_ms_);
+  this->work_integrator_.update(power, now_ms);
 }
 
 void RowingMachine::update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter) {

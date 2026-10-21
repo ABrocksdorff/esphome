@@ -266,8 +266,10 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void handle_release_phase_();
   void clamp_rpm_();
 
-  void update_speed_raw_(float speed);
-  void update_power_raw_(float power);
+  /// `now_ms` is when the reading applies: the totals integrate up to that point, so the
+  /// stop pass passes the last pulse rather than the pass that noticed the silence.
+  void update_speed_raw_(float speed, uint32_t now_ms);
+  void update_power_raw_(float power, uint32_t now_ms);
   void update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter);
   void init_drag_();
 
