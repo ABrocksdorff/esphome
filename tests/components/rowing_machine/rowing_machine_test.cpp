@@ -208,6 +208,8 @@ class RowingProbe : public RowingMachine {
                       TEST_MAX_DECELERATION) {
     // setup() primes the drag model; the tests cannot run setup() because it needs a pin.
     this->init_drag_();
+    // setup() also latches the idle pin level; the edge tests assume an idle-high sensor.
+    this->pin_is_high_ = true;
   }
 
   void feed_pulse(uint32_t now_ms, uint32_t pulse_width_ms) {
@@ -230,6 +232,11 @@ class RowingProbe : public RowingMachine {
   uint32_t next_target_m() const { return this->next_target_m_; }
   void set_next_target_m(uint32_t metres) { this->next_target_m_ = metres; }
   float distance_m() const { return this->distance_integrator_.result(); }
+  void edge(bool level, uint32_t now_ms) { this->record_edge_(this, level, now_ms); }
+  uint32_t pulse_count() const { return this->total_pulses_; }
+  uint32_t measured_width_ms() const { return this->pulse_width_ms_; }
+  float drive_length_ms() const { return this->drive_length_filter_.value(); }
+  bool running() const { return this->is_running_; }
 };
 
 TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
@@ -330,11 +337,12 @@ TEST(RowingPhase, ResetClearsTheSessionWithoutBreakingStrokeCounts) {
   EXPECT_FLOAT_EQ(rower.distance_m(), 0.0f);
   EXPECT_EQ(rower.next_target_m(), 500u);
 
-  // The pulse counter is deliberately kept, so the drive still measures two pulses
-  // instead of a difference around a zeroed counter.
+  // The stroke in progress is re-anchored at the last pulse, so this drive counts one
+  // pulse; the flywheel counter itself is not zeroed, so no difference wraps around.
   rower.feed_pulse(3200, 107);
   rower.run_loop(3200);
-  EXPECT_FLOAT_EQ(drive_length.get_state(), 2.0f);
+  EXPECT_FLOAT_EQ(drive_length.get_state(), 1.0f);
+  EXPECT_EQ(rower.pulse_count(), 3u);
 }
 
 TEST(RowingPhase, SplitTargetKeepsCountingPastSixtyFiveThousandMetres) {
@@ -356,6 +364,115 @@ TEST(RowingPhase, SplitTargetKeepsCountingPastSixtyFiveThousandMetres) {
   rower.run_loop(12001000);
   EXPECT_EQ(target.get_state(), R"({"m":65000,"ms":12000000})");
   EXPECT_EQ(rower.next_target_m(), 65500u);
+}
+
+TEST(RowingEdge, CountsOnePulsePerRevolutionAndMeasuresTheWidth) {
+  RowingProbe rower;
+
+  rower.edge(false, 0);
+  EXPECT_EQ(rower.pulse_count(), 0u);
+  // The sensor is idle high, so the first rising edge looks like the accepted level.
+  rower.edge(true, 100);
+  EXPECT_EQ(rower.pulse_count(), 0u);
+
+  rower.edge(false, 1000);
+  EXPECT_EQ(rower.pulse_count(), 1u);
+  EXPECT_EQ(rower.measured_width_ms(), 0u);
+  rower.edge(true, 1100);
+  EXPECT_EQ(rower.pulse_count(), 1u);
+
+  // Two low edges 1100 ms apart, then the widths are taken between matching edges, which
+  // is the true 1000 ms revolution period.
+  rower.edge(false, 2000);
+  EXPECT_EQ(rower.pulse_count(), 2u);
+  EXPECT_EQ(rower.measured_width_ms(), 1100u);
+  rower.edge(true, 2100);
+  rower.edge(false, 3000);
+  EXPECT_EQ(rower.pulse_count(), 3u);
+  EXPECT_EQ(rower.measured_width_ms(), 1000u);
+}
+
+TEST(RowingEdge, BounceBackToTheStableLevelIsIgnored) {
+  RowingProbe rower;
+
+  rower.edge(false, 0);
+  rower.edge(true, 1);
+  rower.edge(true, 2);
+  EXPECT_EQ(rower.pulse_count(), 0u);
+
+  rower.edge(false, 1000);
+  EXPECT_EQ(rower.pulse_count(), 1u);
+}
+
+TEST(RowingEdge, LevelChangeShorterThanTheFilterIsNotAPulse) {
+  RowingProbe rower;
+
+  // A 1 ms blip: the falling edge is seen, but the level never holds for the 2 ms filter.
+  rower.edge(false, 0);
+  rower.edge(true, 1);
+  rower.edge(false, 2);
+  rower.edge(false, 3);
+  EXPECT_EQ(rower.pulse_count(), 0u);
+
+  rower.edge(true, 1000);
+  rower.edge(false, 1001);
+  EXPECT_EQ(rower.pulse_count(), 1u);
+}
+
+TEST(RowingPhase, ResetWhileRunningKeepsTheSessionLive) {
+  RowingProbe rower;
+  sensor::Sensor speed, strokes, drive_length;
+  binary_sensor::BinarySensor drive, release;
+  rower.set_speed_sensor(&speed);
+  rower.set_strokes_sensor(&strokes);
+  rower.set_drive_length_sensor(&drive_length);
+  rower.set_drive_sensor(&drive);
+  rower.set_release_sensor(&release);
+
+  rower.feed_pulse(1000, 100);
+  rower.run_loop(1000);
+  rower.feed_pulse(2600, 107);
+  rower.run_loop(2600);
+  rower.feed_pulse(4200, 90);
+  rower.run_loop(4200);
+  EXPECT_TRUE(rower.running());
+  EXPECT_TRUE(drive.get_state());
+
+  rower.reset();
+  EXPECT_TRUE(rower.running());
+  EXPECT_TRUE(rower.get_state());
+  EXPECT_TRUE(drive.get_state());
+  EXPECT_FALSE(release.get_state());
+  EXPECT_FLOAT_EQ(strokes.get_state(), 0.0f);
+  EXPECT_FLOAT_EQ(rower.distance_m(), 0.0f);
+  // The flywheel is still turning, so speed keeps its reading instead of going to zero.
+  EXPECT_GT(speed.get_state(), 0.0f);
+
+  // The drive in progress is measured from the last pulse before the reset, not from the
+  // one that started it.
+  rower.feed_pulse(7000, 120);
+  rower.run_loop(7000);
+  EXPECT_NEAR(rower.drive_length_ms(), 2800.0f, 1.0f);
+  EXPECT_FLOAT_EQ(drive_length.get_state(), 1.0f);
+  EXPECT_FLOAT_EQ(strokes.get_state(), 0.0f);
+}
+
+TEST(RowingPhase, ResetWhileStoppedReportsTheStoppedStates) {
+  RowingProbe rower;
+  sensor::Sensor speed, strokes;
+  rower.set_speed_sensor(&speed);
+  rower.set_strokes_sensor(&strokes);
+
+  rower.feed_pulse(1000, 100);
+  rower.run_loop(1000);
+  rower.run_loop(7000);
+  rower.run_loop(7001);
+  EXPECT_FALSE(rower.get_state());
+
+  rower.reset();
+  EXPECT_FALSE(rower.get_state());
+  EXPECT_FLOAT_EQ(speed.get_state(), 0.0f);
+  EXPECT_FLOAT_EQ(strokes.get_state(), 0.0f);
 }
 
 }  // namespace esphome::rowing_machine::testing

@@ -122,7 +122,12 @@ Add only the ones you need; unconfigured entities cost no RAM and no traffic.
 The reset button starts a new session. It does not zero the pulse counter,
 because stroke values are differences between readings and zeroing mid-stroke
 would produce a wrong stroke length. It does re-seed the drag model and the
-averages, so a new session is not measured against the previous one.
+averages, so a new session is not measured against the previous one. Pressing
+it while rowing is fine: the rowing and phase states are kept, the stroke in
+progress is measured from the last pulse before the reset, and speed and power
+keep their readings because the flywheel is still turning. The readings that
+need a whole stroke (`spm`, `div_ratio`, `drive_duration`, `release_duration`,
+`drive_length`) keep their last value until the next full stroke replaces them.
 
 ### What the entities hold at boot
 

@@ -403,7 +403,25 @@ void RowingMachine::reset() {
   this->init_drag_();
   // The flywheel pulse counter is deliberately left alone: every stroke measure is a
   // difference, and zeroing it mid-stroke would wrap the next drive length.
-  this->publish_initial_states_();
+  if (!this->is_running_) {
+    this->publish_initial_states_();
+  } else {
+    // Still rowing: anchor the stroke in progress at the last pulse, seed the live averages
+    // with the current values and re-publish instead of reporting the zeroed boot states.
+    this->rpm_filter_.apply(this->clamped_rpm_);
+    this->speed_filter_.apply(this->speed_raw_);
+    this->power_filter_.apply(this->power_raw_);
+    this->drive_in_ms_ = this->edge_ms_;
+    this->drive_in_pulses_ = this->total_pulses_at_edge_;
+    this->release_in_ms_ = this->edge_ms_;
+    this->release_in_rpm_ = this->avg_rpm_;
+    this->has_valid_stroke_ = false;
+    this->publish_state(true);
+    const bool driving = this->is_drive_phase_;
+    this->set_drive_phase_(driving);
+    this->set_release_phase_(!driving);
+    this->publish_all_();
+  }
   ESP_LOGD(TAG, "Session reset");
 }
 
@@ -446,14 +464,17 @@ void RowingMachine::dump_config() {
 void IRAM_ATTR RowingMachine::gpio_intr(RowingMachine *machine) {
   // Stamp first, so every measurement in the handler shares one point in time.
   const uint32_t now = millis();
-  const bool pin_val = machine->isr_pin_.digital_read();
+  record_edge_(machine, machine->isr_pin_.digital_read(), now);
+}
+
+void IRAM_ATTR RowingMachine::record_edge_(RowingMachine *machine, bool level, uint32_t now) {
   // Ignore bouncing edges and leave the handler as early as possible.
-  if (pin_val == machine->pin_is_high_) {
+  if (level == machine->pin_is_high_) {
     return;
   }
   // Only count an edge once the level has held for the configured filter time.
   if (machine->has_detected_edge_ && (now - machine->last_detected_edge_ms_ > machine->filter_ms_)) {
-    if (pin_val) {
+    if (level) {
       machine->pin_is_high_ = true;
     } else {
       // A pulse is complete when a long enough low level follows a valid one.

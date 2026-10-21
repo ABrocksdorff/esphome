@@ -49,7 +49,8 @@ static constexpr float DRAG_FILTER_ALPHA = 0.3f;
 static constexpr float DURATION_FILTER_ALPHA = 0.3f;
 static constexpr float SPEED_FILTER_ALPHA = 0.02f;
 static constexpr float POWER_FILTER_ALPHA = 0.02f;
-static constexpr size_t CURVE_JSON_MAX_LEN = 48;
+// Worst case for the curve JSON is 48 characters (all fields at their extreme), plus the NUL.
+static constexpr size_t CURVE_JSON_MAX_LEN = 49;
 static constexpr size_t TARGET_JSON_MAX_LEN = 34;
 
 /// Exponential moving average of one value stream that can be restarted.
@@ -246,6 +247,9 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
 
  protected:
   static void gpio_intr(RowingMachine *machine);
+  /// The edge bookkeeping of the interrupt handler, taking the pin level and the timestamp
+  /// so the host tests can feed a pulse train directly.
+  static void record_edge_(RowingMachine *machine, bool level, uint32_t now);
 
   void handle_running_();
   void handle_stopped_();
@@ -332,7 +336,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
 
   // session
   uint32_t total_time_ms_{0};
-  uint16_t total_strokes_{0};
+  uint32_t total_strokes_{0};
   uint32_t next_target_m_{TARGET_STEP_M};
   bool is_running_{false};
   bool is_drive_phase_{false};
