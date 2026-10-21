@@ -30,22 +30,26 @@ static constexpr uint32_t MICROSECONDS_PER_MILLISECOND = 1000;
 static constexpr uint32_t MILLISECONDS_PER_SECOND = 1000;
 static constexpr uint32_t MILLISECONDS_PER_MINUTE = 60000;
 static constexpr uint32_t MILLISECONDS_PER_HOUR = 3600000;
+// The firmware floors both periods at a millisecond; __init__.py rejects less outright.
 static constexpr uint32_t MIN_FILTER_MS = 1;
 static constexpr uint32_t MIN_TIMEOUT_MS = 1;
 static constexpr uint8_t MIN_MAGNETS = 1;
 static constexpr uint8_t MAX_MAGNETS = 64;  // the schema limit in __init__.py
+// A drive or a release must last this long before its rpm change ends the phase.
 static constexpr uint32_t MIN_DRIVE_DURATION_MS = 500;
 static constexpr uint32_t MIN_RELEASE_DURATION_MS = 750;
 // A rowing split is 500 m of boat travel; the passed-split targets step by the same.
 static constexpr uint32_t SPLIT_DISTANCE_M = 500;
-static constexpr float POWER_EXPONENT = 3.0f;
 // The stored drag is a per-millisecond log decay rate; the scales turn it into the
 // number the speed formula and the drag sensor report.
 static constexpr float DRAG_SPEED_SCALE = 1000.0f;
 static constexpr float DRAG_SENSOR_SCALE = 1000000.0f;
-/// Scale turning a power change over milliseconds into a per-second force figure.
+// Scale turning a power change over milliseconds into a per-second force figure.
 static constexpr float CURVE_FORCE_SCALE = 1000.0f;
+// Seeds the drag model at boot and on a reset; the drag sensor reports 300.
 static constexpr float DEFAULT_DRAG = -0.0003f;
+// Exponential moving average strengths: the lower the value, the slower a reading
+// follows the input.
 static constexpr float RPM_FILTER_ALPHA = 0.6f;
 static constexpr float DRAG_FILTER_ALPHA = 0.3f;
 static constexpr float DURATION_FILTER_ALPHA = 0.3f;
@@ -53,6 +57,7 @@ static constexpr float SPEED_FILTER_ALPHA = 0.02f;
 static constexpr float POWER_FILTER_ALPHA = 0.02f;
 // Worst case for the curve JSON is 48 characters (all fields at their extreme), plus the NUL.
 static constexpr size_t CURVE_JSON_MAX_LEN = 49;
+// Worst case for the target JSON is 32 characters, so two bytes are spare.
 static constexpr size_t TARGET_JSON_MAX_LEN = 34;
 
 /// Exponential moving average of one value stream that can be restarted.
