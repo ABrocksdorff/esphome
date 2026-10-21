@@ -1,5 +1,6 @@
 #pragma once
 
+#include <algorithm>
 #include <cinttypes>
 #include <cmath>
 #include <cstddef>
@@ -196,7 +197,8 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   /// `filter_us` and `timeout_us` arrive as microsecond periods from the schema and
   /// are converted to milliseconds here; both are clamped to at least one millisecond.
   /// `speed_magic` stays the metres per flywheel revolution it is configured as;
-  /// `calc_speed` converts it to metres per second per rpm.
+  /// `calc_speed` converts it to metres per second per rpm. One magnet gives a full
+  /// revolution per pulse, so more magnets need their rpm average filtered.
   RowingMachine(uint32_t filter_us, uint32_t timeout_us, uint8_t magnets, float speed_magic, float power_magic,
                 float max_deceleration)
       : filter_ms_(std::max(MIN_FILTER_MS, filter_us / MICROSECONDS_PER_MILLISECOND)),
@@ -204,12 +206,12 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
         magnets_(std::min(std::max(magnets, MIN_MAGNETS), MAX_MAGNETS)),
         speed_magic_(speed_magic),
         power_magic_(power_magic),
-        max_deceleration_(max_deceleration) {}
+        max_deceleration_(max_deceleration),
+        filter_rpm_(magnets_ > MIN_MAGNETS) {}
 
   void setup() override;
   void loop() override;
   void dump_config() override;
-  float get_setup_priority() const override { return setup_priority::LATE; }
 
   /// Zero the session: counters, integrators, filters and the split target.
   void reset();
@@ -288,6 +290,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   const float speed_magic_;
   const float power_magic_;
   const float max_deceleration_;  // 0 turns the deceleration clamp off
+  const bool filter_rpm_;
   bool high_freq_loop_{false};
   bool verbose_{false};
   bool curve_enabled_{false};
@@ -321,7 +324,6 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   float avg_rpm_{0.0f};
   float last_avg_rpm_{0.0f};
   float last_clamped_rpm_{0.0f};
-  bool filter_rpm_{false};
   EmaFilter rpm_filter_{RPM_FILTER_ALPHA};
   EmaFilter drag_filter_{DRAG_FILTER_ALPHA};
   EmaFilter speed_filter_{SPEED_FILTER_ALPHA};

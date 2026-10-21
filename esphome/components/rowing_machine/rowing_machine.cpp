@@ -16,9 +16,6 @@ void RowingMachine::setup() {
   this->pin_->attach_interrupt(RowingMachine::gpio_intr, this, gpio::INTERRUPT_ANY_EDGE);
 
   this->pin_is_high_ = this->isr_pin_.digital_read();
-  // A single magnet gives an rpm straight from the pulse width; several magnets need
-  // smoothing because only a fraction of a revolution is measured per pulse.
-  this->filter_rpm_ = this->magnets_ > MIN_MAGNETS;
   this->init_drag_();
   this->publish_initial_states_();
 }
@@ -132,6 +129,11 @@ void RowingMachine::handle_stopped_() {
     this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, false);
   }
   this->has_valid_stroke_ = false;
+  // The next session must start from its own flywheel readings: a stale filtered rpm
+  // would lift the first strokes' speed, power and the distance they integrate.
+  this->rpm_filter_.reset();
+  this->last_avg_rpm_ = 0.0f;
+  this->last_clamped_rpm_ = 0.0f;
   this->update_speed_raw_(0.0f);
   this->set_drive_phase_(false);
   this->set_release_phase_(false);
@@ -187,13 +189,14 @@ void RowingMachine::handle_release_phase_() {
                              this->curve_force_());
       }
       this->release_length_filter_.apply(static_cast<float>(duration_ms));
+      this->total_strokes_++;
     } else {
-      // The first stroke has no release phase to measure a drag against.
+      // The first release end only starts the session: there is no drive behind it to
+      // measure a drag against, and it is not a completed stroke either.
       this->has_valid_stroke_ = true;
       this->drive_in_ms_ = this->edge_ms_;
       this->drive_in_pulses_ = this->total_pulses_at_edge_;
     }
-    this->total_strokes_++;
   }
 }
 

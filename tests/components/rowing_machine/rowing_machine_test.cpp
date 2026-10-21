@@ -203,8 +203,8 @@ static constexpr float TEST_MAX_DECELERATION = 0.995f;
 /// pulse produces, and drive the loop clock the component reads.
 class RowingProbe : public RowingMachine {
  public:
-  RowingProbe()
-      : RowingMachine(TEST_FILTER_US, TEST_TIMEOUT_US, 1, TEST_WHEEL_TRAVEL_M, TEST_POWER_MAGIC,
+  explicit RowingProbe(uint8_t magnets = 1)
+      : RowingMachine(TEST_FILTER_US, TEST_TIMEOUT_US, magnets, TEST_WHEEL_TRAVEL_M, TEST_POWER_MAGIC,
                       TEST_MAX_DECELERATION) {
     // setup() primes the drag model; the tests cannot run setup() because it needs a pin.
     this->init_drag_();
@@ -236,6 +236,9 @@ class RowingProbe : public RowingMachine {
   uint32_t pulse_count() const { return this->total_pulses_; }
   uint32_t measured_width_ms() const { return this->pulse_width_ms_; }
   float drive_length_ms() const { return this->drive_length_filter_.value(); }
+  uint32_t stroke_count() const { return this->total_strokes_; }
+  float flywheel_rpm() const { return this->avg_rpm_; }
+  float raw_speed() const { return this->speed_raw_; }
   bool running() const { return this->is_running_; }
 };
 
@@ -263,7 +266,7 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   rower.run_loop(2600);
   EXPECT_FALSE(drive.get_state());
   EXPECT_TRUE(release.get_state());
-  EXPECT_FLOAT_EQ(strokes.get_state(), 1.0f);
+  EXPECT_FLOAT_EQ(strokes.get_state(), 0.0f);
   EXPECT_FLOAT_EQ(drive_length.get_state(), 1.0f);
   EXPECT_FALSE(spm.has_state());
 
@@ -274,7 +277,7 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
 
   rower.feed_pulse(5800, 100);
   rower.run_loop(5800);
-  EXPECT_FLOAT_EQ(strokes.get_state(), 2.0f);
+  EXPECT_FLOAT_EQ(strokes.get_state(), 1.0f);
   EXPECT_FLOAT_EQ(drive_length.get_state(), 2.0f);
   // The drive lengths averaged to 2080 ms and the release measured 1600 ms.
   EXPECT_NEAR(spm.get_state(), 60000.0f / 3680.0f, 0.01f);
@@ -473,6 +476,66 @@ TEST(RowingPhase, ResetWhileStoppedReportsTheStoppedStates) {
   EXPECT_FALSE(rower.get_state());
   EXPECT_FLOAT_EQ(speed.get_state(), 0.0f);
   EXPECT_FLOAT_EQ(strokes.get_state(), 0.0f);
+}
+
+TEST(RowingPhase, FirstStrokeNeedsACompleteCycle) {
+  RowingProbe rower;
+  sensor::Sensor strokes;
+  rower.set_strokes_sensor(&strokes);
+
+  // The release phase that a session starts in has no drive behind it, so it is not
+  // counted as a stroke.
+  rower.feed_pulse(1000, 100);
+  rower.run_loop(1000);
+  EXPECT_EQ(rower.stroke_count(), 0u);
+  rower.feed_pulse(2600, 107);
+  rower.run_loop(2600);
+  EXPECT_EQ(rower.stroke_count(), 0u);
+
+  // The drive and the release are both measured now, so this is one stroke.
+  rower.feed_pulse(4200, 90);
+  rower.run_loop(4200);
+  EXPECT_EQ(rower.stroke_count(), 1u);
+  rower.feed_pulse(5800, 100);
+  rower.run_loop(5800);
+  EXPECT_FLOAT_EQ(strokes.get_state(), 1.0f);
+}
+
+TEST(RowingPhase, SixMagnetRpmIsFilteredFromTheFirstPulse) {
+  // The component decides whether to filter the rpm reading from the magnet count in the
+  // constructor, so a test that never runs setup() still gets the filtered path.
+  RowingProbe rower(6);
+  rower.feed_pulse(1000, 100);  // 100 rpm
+  rower.run_loop(1000);
+  rower.feed_pulse(1300, 105);  // 95.24 rpm, a drop the drag model allows
+  rower.run_loop(1300);
+  EXPECT_NEAR(rower.flywheel_rpm(), 0.6f * 95.238f + 0.4f * 100.0f, 0.05f);
+}
+
+TEST(RowingPhase, NextSessionStartsFromItsOwnFlywheelReadings) {
+  RowingProbe rower(6);
+  sensor::Sensor speed;
+  rower.set_speed_sensor(&speed);
+
+  rower.feed_pulse(1000, 100);  // 100 rpm
+  rower.run_loop(1000);
+  rower.feed_pulse(1300, 100);
+  rower.run_loop(1300);
+  rower.run_loop(7000);
+  rower.run_loop(7001);
+  EXPECT_FALSE(rower.running());
+
+  // A much slower flywheel: the averaged reading must be the new rpm alone, not four
+  // tenths of the previous session's value on top of it.
+  rower.feed_pulse(20000, 1000);  // 10 rpm
+  rower.run_loop(20000);
+  EXPECT_FLOAT_EQ(rower.flywheel_rpm(), 10.0f);
+  rower.feed_pulse(21000, 1000);
+  rower.run_loop(21000);
+  EXPECT_FLOAT_EQ(rower.flywheel_rpm(), 10.0f);
+  // The session's first pulse reports no speed, so the drag-adjusted reading is checked
+  // one pulse later.
+  EXPECT_NEAR(rower.raw_speed(), calc_speed(10.0f, TEST_WHEEL_TRAVEL_M, DEFAULT_DRAG), 0.01f);
 }
 
 }  // namespace esphome::rowing_machine::testing

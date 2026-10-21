@@ -1,6 +1,7 @@
 import esphome.codegen as cg
 from esphome.components import binary_sensor
 import esphome.config_validation as cv
+from esphome.const import ICON_WATER
 from esphome.types import ConfigType
 
 from . import CONF_ROWING_MACHINE_ID, RowingMachine
@@ -14,7 +15,7 @@ CONFIG_SCHEMA = cv.Schema(
     {
         cv.GenerateID(CONF_ROWING_MACHINE_ID): cv.use_id(RowingMachine),
         cv.Optional(CONF_DRIVE): binary_sensor.binary_sensor_schema(
-            icon="mdi:water",
+            icon=ICON_WATER,
         ),
         cv.Optional(CONF_RELEASE): binary_sensor.binary_sensor_schema(
             icon="mdi:cloud-refresh",
