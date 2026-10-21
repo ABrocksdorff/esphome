@@ -280,7 +280,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void set_release_phase_(bool active);
 
   void publish_all_();
-  void publish_speed_(bool publish_split = true);
+  void publish_speed_();
   void publish_power_();
   void publish_integrals_();
   void publish_totals_();

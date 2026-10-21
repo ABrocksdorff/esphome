@@ -697,4 +697,42 @@ TEST(RowingPhase, NextSessionStartsFromItsOwnFlywheelReadings) {
   EXPECT_NEAR(rower.raw_speed(), calc_speed(10.0f, TEST_WHEEL_TRAVEL_M, DEFAULT_DRAG), 0.01f);
 }
 
+TEST(RowingPhase, NextSessionReportsItsOwnSpeed) {
+  RowingProbe rower;
+  sensor::Sensor speed, split, stroke_rate;
+  rower.set_speed_sensor(&speed);
+  rower.set_split_sensor(&split);
+  rower.set_stroke_rate_sensor(&stroke_rate);
+
+  // A spell at 60 rpm with strokes completing, so the readings get published, and then a
+  // gap longer than the timeout: a full stop.
+  for (uint32_t i = 0; i < 40; ++i) {
+    const uint32_t t = 1000 + i * 1000;
+    rower.feed_pulse(t, (i % 2 == 0) ? 1000000u : 1100000u);
+    rower.run_loop(t);
+  }
+  const float rowing_pace = speed.get_state();
+  EXPECT_GT(rowing_pace, 0.0f);
+  EXPECT_GT(split.get_state(), 0.0f);
+  rower.run_loop(46000);
+  EXPECT_FALSE(rower.running());
+  EXPECT_FLOAT_EQ(speed.get_state(), 0.0f);
+  EXPECT_FLOAT_EQ(split.get_state(), 0.0f);
+
+  // A gentler spell an hour later: 20 rpm. The smoothing restarts with it, so the reading
+  // climbs from its own speed instead of sitting at the pace of the spell that ended.
+  for (uint32_t i = 0; i < 10; ++i) {
+    const uint32_t t = 4000000 + i * 3000;
+    rower.feed_pulse(t, (i % 2 == 0) ? 3000000u : 2900000u);
+    rower.run_loop(t);
+  }
+  const float own_speed = calc_speed(60000.0f / 2900.0f, TEST_WHEEL_TRAVEL_M, DEFAULT_DRAG);
+  EXPECT_NEAR(rower.raw_speed(), own_speed, 0.01f);
+  // The smoothing restarted with the spell, so the reading can only have climbed towards
+  // its own 0.4 m/s; it used to sit at the 0.6 m/s pace of the spell that ended.
+  EXPECT_LE(speed.get_state(), own_speed);
+  // The rhythm of the last completed stroke is kept as history across the stop.
+  EXPECT_GT(stroke_rate.get_state(), 0.0f);
+}
+
 }  // namespace esphome::rowing_machine::testing

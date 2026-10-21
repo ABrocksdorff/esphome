@@ -131,9 +131,12 @@ void RowingMachine::handle_stopped_() {
     this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, false);
   }
   this->has_valid_stroke_ = false;
-  // The next session must start from its own flywheel readings: a stale filtered rpm
-  // would lift the first strokes' speed, power and the distance they integrate.
+  // A gap longer than the timeout is read as a full stop, so the readings of the spell that
+  // just ended are history: a stale filtered rpm, speed or power would lift the first strokes
+  // of the next one. The stroke lengths are kept, as they describe the last completed stroke.
   this->rpm_filter_.reset();
+  this->speed_filter_.reset();
+  this->power_filter_.reset();
   this->last_avg_rpm_ = 0.0f;
   this->last_clamped_rpm_ = 0.0f;
   // The flywheel came to rest at the last pulse, so the silence up to this pass earns the
@@ -141,7 +144,7 @@ void RowingMachine::handle_stopped_() {
   this->update_speed_raw_(0.0f, this->last_tick_ms_);
   this->set_drive_phase_(false);
   this->set_release_phase_(false);
-  this->publish_speed_(false);
+  this->publish_speed_();
   this->publish_power_();
   this->publish_totals_();
   this->publish_integrals_();
@@ -268,13 +271,17 @@ void RowingMachine::publish_all_() {
   this->publish_stroke_stats_();
 }
 
-void RowingMachine::publish_speed_(bool publish_split) {
+void RowingMachine::publish_speed_() {
 #ifdef USE_SENSOR
+  const float speed = this->speed_raw_ > 0.0f ? this->speed_filter_.value() : 0.0f;
   if (this->speed_out_ != nullptr) {
-    this->speed_out_->publish_state(this->speed_raw_ > 0.0f ? this->speed_filter_.value() : 0.0f);
+    this->speed_out_->publish_state(speed);
   }
-  if (publish_split && this->split_out_ != nullptr) {
-    this->split_out_->publish_state(calc_time_per_distance(this->speed_filter_.value(), SPLIT_DISTANCE_M));
+  if (this->split_out_ != nullptr) {
+    // A stopped boat has no split; as at boot it is reported as zero rather than left at
+    // the last rowing pace.
+    const float split = calc_time_per_distance(speed, SPLIT_DISTANCE_M);
+    this->split_out_->publish_state(std::isnan(split) ? 0.0f : split);
   }
 #endif
 }
