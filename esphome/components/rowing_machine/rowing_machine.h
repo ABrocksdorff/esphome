@@ -247,9 +247,12 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   /// `filter_us` and `timeout_us` arrive as microsecond periods from the schema and are
   /// clamped to at least one millisecond. Edges and pulse widths are timed in
   /// microseconds; the session and its gaps are kept in milliseconds.
-  /// `speed_magic` stays the metres per flywheel revolution it is configured as;
-  /// `calc_speed` converts it to metres per second per rpm. One magnet gives a full
-  /// revolution per pulse, so more magnets need their rpm average filtered.
+  /// `magnets` is the number of pulses the wheel makes in one revolution, so the interval
+  /// between two pulses is the revolution divided by that count. With one magnet a pulse
+  /// spans a whole revolution and its rpm already averages the drive and the release that
+  /// followed; with more, a pulse can fall wholly inside one of them, so the rpm reading is
+  /// filtered. `speed_magic` stays the metres per flywheel revolution it is configured as;
+  /// `calc_speed` converts it to metres per second per rpm.
   RowingMachine(uint32_t filter_us, uint32_t timeout_us, uint8_t magnets, float speed_magic, float power_magic,
                 float max_deceleration)
       : filter_us_(std::max(MIN_FILTER_US, filter_us)),

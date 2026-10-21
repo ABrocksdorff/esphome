@@ -846,6 +846,33 @@ TEST(RowingPhase, SlowRowingSettlesInTheSameWallClockTime) {
   EXPECT_NEAR(speed.get_state(), mean, 0.08f * mean);
 }
 
+TEST(RowingPhase, ReadingsSettleInSameTimeWithMoreMagnets) {
+  RowingProbe rower(2);
+  sensor::Sensor speed;
+  rower.set_speed_sensor(&speed);
+
+  // The same twenty seconds of pulses as above, on a flywheel that takes two of them each
+  // turn. A smoothing set by a count of pulses would be further along here than it is when
+  // one magnet makes a pulse each turn; a time constant does not care.
+  float slowest = 0.0f;
+  float fastest = 0.0f;
+  for (uint32_t i = 0; i < 20; ++i) {
+    const uint32_t t = 1000 + i * 1000;
+    rower.feed_pulse(t, (i % 2 == 0) ? 900000u : 1300000u);
+    rower.run_loop(t);
+    const float raw = rower.raw_speed();
+    if (raw > 0.0f && (slowest == 0.0f || raw < slowest)) {
+      slowest = raw;
+    }
+    if (raw > fastest) {
+      fastest = raw;
+    }
+  }
+  const float mean = (slowest + fastest) / 2.0f;
+  EXPECT_GT(slowest, 0.0f);
+  EXPECT_NEAR(speed.get_state(), mean, 0.08f * mean);
+}
+
 TEST(RowingPhase, FirstPulsesOfASpellReportTheirOwnPace) {
   RowingProbe rower;
   sensor::Sensor speed;
@@ -862,6 +889,29 @@ TEST(RowingPhase, FirstPulsesOfASpellReportTheirOwnPace) {
   rower.run_loop(7000);
   EXPECT_GT(speed.get_state(), 0.0f);
   EXPECT_NEAR(speed.get_state(), rower.raw_speed(), 0.05f * rower.raw_speed());
+}
+
+TEST(RowingSettings, MagnetsCountPulsesPerRevolution) {
+  // The pulse interval is a revolution shared out between the magnets: pulses half a second
+  // apart turn the wheel twice a second on a one-magnet flywheel, and once a second on one
+  // with two.
+  RowingProbe one(1);
+  one.feed_pulse(1000, 500000);
+  one.run_loop(1000);
+  one.feed_pulse(1500, 500000);
+  one.run_loop(1500);
+  EXPECT_NEAR(one.measured_rpm(), 120.0f, 0.01f);
+  EXPECT_NEAR(one.flywheel_rpm(), 120.0f, 0.01f);
+
+  RowingProbe two(2);
+  two.feed_pulse(1000, 500000);
+  two.run_loop(1000);
+  two.feed_pulse(1500, 500000);
+  two.run_loop(1500);
+  EXPECT_NEAR(two.measured_rpm(), 60.0f, 0.01f);
+  EXPECT_NEAR(two.flywheel_rpm(), 60.0f, 0.01f);
+  // The boat speed follows the revolutions, never the pulse rate.
+  EXPECT_NEAR(two.raw_speed(), calc_speed(60.0f, TEST_WHEEL_TRAVEL_M, DEFAULT_DRAG), 0.01f);
 }
 
 }  // namespace esphome::rowing_machine::testing
