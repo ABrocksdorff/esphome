@@ -48,7 +48,8 @@ button:
 
 ### Required variables
 
-- `pin` — the sensor input. Every GPIO except `GPIO15`/`D8` can be used.
+- `pin` — the reed or hall sensor input. `GPIO16` and `GPIO17` cannot be used as
+  pulse inputs.
 - `magnets` (1..64) — the number of magnets on the flywheel. One magnet per
   revolution gives one pulse per turn; more magnets give a finer reading at low
   speed.
@@ -60,7 +61,7 @@ button:
 - `timeout` (time, default `5s`) — how long without a pulse counts as stopped.
   After the timeout the session is treated as finished and the readings drop to
   zero.
-- `speed_magic` (float, 1.0..3.0, default `1.7279`) — the distance the paddle
+- `speed_magic` (float, 1.0..3.0, default `1.727876`) — the distance the paddle
   wheel travels per flywheel revolution, in metres. For a 0.55 m wheel this is
   `0.55 * pi`. This is the main calibration knob: it scales speed, distance and
   power together.
@@ -69,11 +70,12 @@ button:
 - `max_deceleration` (float, 0.0..1.0, default `0.995`) — how fast the flywheel
   is allowed to slow down between two readings. A measured drop faster than this
   is clamped, which stops a mis-read pulse from producing a wild speed. Set it to
-  `1.0` to turn the clamp off.
+  `0.0` to turn the clamp off.
 - `high_freq_loop` (boolean, default `false`) — run the main loop as fast as
   possible while rowing, so stroke phases are timed more exactly. Costs power
   and keeps the CPU busy.
-- `debug` (boolean, default `false`) — log every stroke phase at verbose level.
+- `debug` (boolean, default `false`) — log each stroke phase. Those lines are
+  logged at debug level, so they also need `logger: logs: {rowing_machine: DEBUG}`.
 
 ## Entities
 
@@ -119,7 +121,16 @@ Add only the ones you need; unconfigured entities cost no RAM and no traffic.
 
 The reset button starts a new session. It does not zero the pulse counter,
 because stroke values are differences between readings and zeroing mid-stroke
-would produce a wrong stroke length.
+would produce a wrong stroke length. It does re-seed the drag model and the
+averages, so a new session is not measured against the previous one.
+
+### What the entities hold at boot
+
+The machine itself and the two phase sensors start off, and `speed`, `split`,
+`power`, `distance`, `work`, `strokes`, `total_time` and `drag` start at their
+first value (drag at its default of 300). `spm`, `div_ratio`, `drive_duration`,
+`release_duration` and `drive_length` stay unknown until a full stroke has been
+measured, because there is nothing to divide yet.
 
 ## How the numbers are made
 
@@ -128,8 +139,8 @@ would produce a wrong stroke length.
 - Flywheel rpm comes from the time between pulses. With several magnets the
   average over the last turn is used, which keeps the reading steady at low
   speed.
-- Speed is `speed_magic / 60 * rpm * cbrt(-drag)`. Speed therefore rises with
-  both flywheel speed and how hard the flywheel is being braked.
+- Speed is `speed_magic / 60 * rpm * cbrt(-drag * 1000)`. Speed therefore rises
+  with both flywheel speed and how hard the flywheel is being braked.
 - Power is `speed^3 * power_magic`.
 - Distance and work are time integrals of speed and power, accumulated with a
   trapezoid rule; no sensor objects and no heap allocation are involved.
@@ -150,3 +161,22 @@ would produce a wrong stroke length.
   and the main loop; the loop reads it once per pass.
 - Timing uses the cached loop timestamp (`App.get_loop_component_start_time()`)
   rather than reading the clock again in `loop()`.
+
+## If you used the earlier private version
+
+This component was never part of an ESPHome release, so nothing needs migrating.
+An early version kept every entity under the `rowing_machine:` key and named some
+of them differently:
+
+| then | now |
+|---|---|
+| entities under `rowing_machine:` | `sensor:`, `binary_sensor:`, `text_sensor:` and `button:` blocks with `platform: rowing_machine` |
+| `total_power` | `power` |
+| `total_work` | `work` |
+| `total_strokes` | `strokes` |
+| `drag_factor` | `drag` |
+| `drive_indicator` | `drive` |
+| `release_indicator` | `release` |
+| `hf_loop` | `high_freq_loop` |
+
+`debug` and `max_deceleration` could not be configured at all back then.

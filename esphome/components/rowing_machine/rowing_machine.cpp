@@ -7,7 +7,7 @@ namespace esphome::rowing_machine {
 
 ESPHOME_LOG_TAG(TAG, "rowing_machine");
 
-#ifdef USE_ESP8266
+#if defined(USE_ESP8266) || defined(USE_HOST)
 
 void RowingMachine::setup() {
   ESP_LOGCONFIG(TAG, "Setting up ...");
@@ -182,7 +182,6 @@ void RowingMachine::handle_release_phase_() {
       // first acceleration sample is not counted twice.
       this->drive_in_ms_ = this->last_edge_ms_;
       this->drive_in_pulses_ = this->last_total_pulses_;
-      this->drive_in_rpm_ = this->last_avg_rpm_;
       if (this->curve_enabled_) {
         this->publish_curve_(this->total_pulses_at_edge_ - this->drive_in_pulses_, this->edge_delta_t_ms_,
                              this->curve_force_());
@@ -193,7 +192,6 @@ void RowingMachine::handle_release_phase_() {
       this->has_valid_stroke_ = true;
       this->drive_in_ms_ = this->edge_ms_;
       this->drive_in_pulses_ = this->total_pulses_at_edge_;
-      this->drive_in_rpm_ = this->avg_rpm_;
     }
     this->total_strokes_++;
   }
@@ -252,7 +250,7 @@ int32_t RowingMachine::curve_force_() const {
     return 0;
   }
   const float power_change = (this->power_raw_ - this->last_power_raw_) / static_cast<float>(this->edge_delta_t_ms_);
-  return static_cast<int32_t>(power_change * CURVE_FORCE_SCALE);
+  return static_cast<int32_t>(lroundf(power_change * CURVE_FORCE_SCALE));
 }
 
 void RowingMachine::publish_all_() {
@@ -356,6 +354,7 @@ void RowingMachine::publish_curve_(uint32_t pulses, uint32_t duration_ms, int32_
 }
 
 void RowingMachine::publish_initial_states_() {
+  this->publish_initial_state(false);
   if (this->drive_out_ != nullptr) {
     this->drive_out_->publish_initial_state(false);
   }
@@ -409,7 +408,7 @@ void RowingMachine::reset() {
 }
 
 void RowingMachine::log_settings_() const {
-  ESP_LOGD(TAG, "Rowing started: speed magic %.4f, power magic %.4f, magnets %u", this->speed_magic_ * 60.0f,
+  ESP_LOGD(TAG, "Rowing started: speed magic %.4f, power magic %.4f, magnets %u", this->speed_magic_,
            this->power_magic_, this->magnets_);
   this->log_live_stats_();
 }
@@ -429,7 +428,7 @@ void RowingMachine::dump_config() {
   ESP_LOGCONFIG(TAG, "  Magnets: %u", this->magnets_);
   ESP_LOGCONFIG(TAG, "  Filtering pulses shorter than %" PRIu32 " ms", this->filter_ms_);
   ESP_LOGCONFIG(TAG, "  Assuming stopped after %" PRIu32 " ms without a pulse", this->timeout_ms_);
-  ESP_LOGCONFIG(TAG, "  Speed magic: %.4f", this->speed_magic_ * 60.0f);
+  ESP_LOGCONFIG(TAG, "  Speed magic: %.4f", this->speed_magic_);
   ESP_LOGCONFIG(TAG, "  Power magic: %.4f", this->power_magic_);
   if (this->max_deceleration_ > 0.0f) {
     ESP_LOGCONFIG(TAG, "  Max deceleration factor: %.6f", this->max_deceleration_);
@@ -472,6 +471,6 @@ void IRAM_ATTR RowingMachine::gpio_intr(RowingMachine *machine) {
   machine->last_detected_edge_ms_ = now;
 }
 
-#endif  // USE_ESP8266
+#endif  // USE_ESP8266 || USE_HOST
 
 }  // namespace esphome::rowing_machine

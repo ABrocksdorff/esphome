@@ -1,3 +1,5 @@
+import math
+
 import esphome.codegen as cg
 from esphome.components.binary_sensor import (
     BinarySensor,
@@ -30,7 +32,7 @@ CONF_HIGH_FREQ_LOOP = "high_freq_loop"
 CONF_ROWING_MACHINE_ID = "rowing_machine_id"
 
 # Paddle wheel travel per flywheel revolution, metres: 0.55 m diameter * pi.
-DEFAULT_SPEED_MAGIC = 1.7279
+DEFAULT_SPEED_MAGIC = round(math.pi * 0.55, 6)
 DEFAULT_POWER_MAGIC = 2.8
 DEFAULT_MAX_DECELERATION = 0.995
 

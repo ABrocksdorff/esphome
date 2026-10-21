@@ -19,7 +19,7 @@
 #ifdef USE_TEXT_SENSOR
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
-#ifdef USE_ESP8266
+#if defined(USE_ESP8266) || defined(USE_HOST)
 #include "esphome/core/gpio.h"
 #endif
 
@@ -35,7 +35,7 @@ static constexpr uint8_t MIN_MAGNETS = 1;
 static constexpr uint8_t MAX_MAGNETS = 255;
 static constexpr uint32_t MIN_DRIVE_DURATION_MS = 500;
 static constexpr uint32_t MIN_RELEASE_DURATION_MS = 750;
-static constexpr uint16_t TARGET_STEP_M = 500;
+static constexpr uint32_t TARGET_STEP_M = 500;
 static constexpr float POWER_EXPONENT = 3.0f;
 // The stored drag is a per-millisecond log decay rate; the scales turn it into the
 // number the speed formula and the drag sensor report.
@@ -182,7 +182,8 @@ inline size_t format_target_json(char *buf, size_t size, uint32_t distance_m, ui
   return static_cast<size_t>(written);
 }
 
-#ifdef USE_ESP8266
+// The host build only exists for the C++ unit tests; real configurations are ESP8266-only.
+#if defined(USE_ESP8266) || defined(USE_HOST)
 /// Tracks a Concept2-style flywheel and derives the rowing statistics of one boat.
 ///
 /// The flywheel carries `magnets` magnets; each pulse closes one drive phase and
@@ -193,12 +194,14 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
  public:
   /// `filter_us` and `timeout_us` arrive as microsecond periods from the schema and
   /// are converted to milliseconds here; both are clamped to at least one millisecond.
+  /// `speed_magic` stays the metres per flywheel revolution it is configured as;
+  /// `calc_speed` converts it to metres per second per rpm.
   RowingMachine(uint32_t filter_us, uint32_t timeout_us, uint8_t magnets, float speed_magic, float power_magic,
                 float max_deceleration)
       : filter_ms_(std::max(MIN_FILTER_MS, filter_us / MICROSECONDS_PER_MILLISECOND)),
         timeout_ms_(std::max(MIN_TIMEOUT_MS, timeout_us / MICROSECONDS_PER_MILLISECOND)),
         magnets_(std::min(std::max(magnets, MIN_MAGNETS), MAX_MAGNETS)),
-        speed_magic_(speed_magic / 60.0f),
+        speed_magic_(speed_magic),
         power_magic_(power_magic),
         max_deceleration_(max_deceleration) {}
 
@@ -338,7 +341,6 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   // current stroke
   uint32_t drive_in_ms_{0};
   uint32_t drive_in_pulses_{0};
-  float drive_in_rpm_{0.0f};
   uint32_t release_in_ms_{0};
   float release_in_rpm_{0.0f};
 
@@ -365,6 +367,6 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   text_sensor::TextSensor *target_out_{nullptr};
 #endif
 };
-#endif  // USE_ESP8266
+#endif  // USE_ESP8266 || USE_HOST
 
 }  // namespace esphome::rowing_machine

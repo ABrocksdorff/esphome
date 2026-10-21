@@ -5,7 +5,7 @@
 
 namespace esphome::rowing_machine {
 
-#ifdef USE_ESP8266
+#if defined(USE_ESP8266) || defined(USE_HOST)
 /// Clears the session counters, integrators and filters of the rowing machine.
 class ResetStatsButton final : public button::Button {
  public:
@@ -16,6 +16,6 @@ class ResetStatsButton final : public button::Button {
 
   RowingMachine *parent_;
 };
-#endif  // USE_ESP8266
+#endif  // USE_ESP8266 || USE_HOST
 
 }  // namespace esphome::rowing_machine
