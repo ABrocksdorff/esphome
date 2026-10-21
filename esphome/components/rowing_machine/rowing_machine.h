@@ -36,7 +36,8 @@ static constexpr uint8_t MIN_MAGNETS = 1;
 static constexpr uint8_t MAX_MAGNETS = 64;  // the schema limit in __init__.py
 static constexpr uint32_t MIN_DRIVE_DURATION_MS = 500;
 static constexpr uint32_t MIN_RELEASE_DURATION_MS = 750;
-static constexpr uint32_t TARGET_STEP_M = 500;
+// A rowing split is 500 m of boat travel; the passed-split targets step by the same.
+static constexpr uint32_t SPLIT_DISTANCE_M = 500;
 static constexpr float POWER_EXPONENT = 3.0f;
 // The stored drag is a per-millisecond log decay rate; the scales turn it into the
 // number the speed formula and the drag sensor report.
@@ -339,7 +340,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   // session
   uint32_t total_time_ms_{0};
   uint32_t total_strokes_{0};
-  uint32_t next_target_m_{TARGET_STEP_M};
+  uint32_t next_target_m_{SPLIT_DISTANCE_M};
   bool is_running_{false};
   bool is_drive_phase_{false};
   bool has_valid_stroke_{false};

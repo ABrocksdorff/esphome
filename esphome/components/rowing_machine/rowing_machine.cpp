@@ -270,7 +270,7 @@ void RowingMachine::publish_speed_(bool publish_split) {
     this->speed_out_->publish_state(this->speed_raw_ > 0.0f ? this->speed_filter_.value() : 0.0f);
   }
   if (publish_split && this->split_out_ != nullptr) {
-    this->split_out_->publish_state(calc_time_per_distance(this->speed_filter_.value(), TARGET_STEP_M));
+    this->split_out_->publish_state(calc_time_per_distance(this->speed_filter_.value(), SPLIT_DISTANCE_M));
   }
 #endif
 }
@@ -339,7 +339,7 @@ void RowingMachine::publish_target_() {
   if (len > 0) {
     this->target_out_->publish_state(buf, len);
   }
-  this->next_target_m_ += TARGET_STEP_M;
+  this->next_target_m_ += SPLIT_DISTANCE_M;
 #endif
 }
 
@@ -395,7 +395,7 @@ void RowingMachine::publish_initial_states_() {
 void RowingMachine::reset() {
   this->total_time_ms_ = 0;
   this->total_strokes_ = 0;
-  this->next_target_m_ = TARGET_STEP_M;
+  this->next_target_m_ = SPLIT_DISTANCE_M;
   this->rpm_filter_.reset();
   this->speed_filter_.reset();
   this->power_filter_.reset();

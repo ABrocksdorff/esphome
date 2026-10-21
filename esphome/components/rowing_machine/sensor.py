@@ -31,6 +31,7 @@ from . import CONF_ROWING_MACHINE_ID, RowingMachine
 
 DEPENDENCIES = ["rowing_machine"]
 
+# A split is 500 m of boat travel, the SPLIT_DISTANCE_M the firmware divides by.
 UNIT_SPLIT = "s/500m"
 UNIT_STROKES_PER_MINUTE = "spm"
 ICON_ROWING = "mdi:rowing"
