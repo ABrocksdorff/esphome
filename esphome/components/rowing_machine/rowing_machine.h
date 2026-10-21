@@ -9,6 +9,7 @@
 
 #include "esphome/core/component.h"
 #include "esphome/core/defines.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/helpers.h"
 
 #ifdef USE_BINARY_SENSOR
@@ -20,7 +21,7 @@
 #ifdef USE_TEXT_SENSOR
 #include "esphome/components/text_sensor/text_sensor.h"
 #endif
-#if defined(USE_ESP8266) || defined(USE_HOST)
+#if defined(USE_ESP32) || defined(USE_ESP8266) || defined(USE_HOST)
 #include "esphome/core/gpio.h"
 #endif
 
@@ -190,8 +191,8 @@ inline size_t format_target_json(char *buf, size_t size, uint32_t distance_m, ui
   return static_cast<size_t>(written);
 }
 
-// The host build only exists for the C++ unit tests; real configurations are ESP8266-only.
-#if defined(USE_ESP8266) || defined(USE_HOST)
+// The host build only exists for the C++ unit tests; real configurations are ESP32 or ESP8266.
+#if defined(USE_ESP32) || defined(USE_ESP8266) || defined(USE_HOST)
 /// Tracks a Concept2-style flywheel and derives the rowing statistics of one boat.
 ///
 /// The flywheel carries `magnets` magnets; each pulse closes one drive phase and
@@ -379,6 +380,6 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   text_sensor::TextSensor *target_out_{nullptr};
 #endif
 };
-#endif  // USE_ESP8266 || USE_HOST
+#endif  // USE_ESP32 || USE_ESP8266 || USE_HOST
 
 }  // namespace esphome::rowing_machine

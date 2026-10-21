@@ -7,7 +7,7 @@ namespace esphome::rowing_machine {
 
 ESPHOME_LOG_TAG(TAG, "rowing_machine");
 
-#if defined(USE_ESP8266) || defined(USE_HOST)
+#if defined(USE_ESP32) || defined(USE_ESP8266) || defined(USE_HOST)
 
 void RowingMachine::setup() {
   ESP_LOGCONFIG(TAG, "Setting up ...");
@@ -495,6 +495,6 @@ void IRAM_ATTR RowingMachine::record_edge(RowingMachine *machine, bool level, ui
   machine->last_detected_edge_ms_ = now;
 }
 
-#endif  // USE_ESP8266 || USE_HOST
+#endif  // USE_ESP32 || USE_ESP8266 || USE_HOST
 
 }  // namespace esphome::rowing_machine

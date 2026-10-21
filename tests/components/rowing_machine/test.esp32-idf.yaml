@@ -1,0 +1,2 @@
+packages:
+  rowing_machine: !include common.yaml

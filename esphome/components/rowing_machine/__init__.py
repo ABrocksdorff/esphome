@@ -14,6 +14,7 @@ from esphome.const import (
     CONF_INTERNAL_FILTER,
     CONF_PIN,
     CONF_TIMEOUT,
+    PLATFORM_ESP32,
     PLATFORM_ESP8266,
 )
 from esphome.core import TimePeriodMicroseconds
@@ -88,7 +89,7 @@ CONFIG_SCHEMA = cv.All(
             }
         )
     ),
-    cv.only_on(PLATFORM_ESP8266),
+    cv.only_on([PLATFORM_ESP32, PLATFORM_ESP8266]),
 )
 
 
