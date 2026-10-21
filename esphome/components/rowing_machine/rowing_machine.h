@@ -1,0 +1,370 @@
+#pragma once
+
+#include <cinttypes>
+#include <cmath>
+#include <cstddef>
+#include <cstdio>
+#include <cstdint>
+
+#include "esphome/core/component.h"
+#include "esphome/core/defines.h"
+#include "esphome/core/helpers.h"
+
+#ifdef USE_BINARY_SENSOR
+#include "esphome/components/binary_sensor/binary_sensor.h"
+#endif
+#ifdef USE_SENSOR
+#include "esphome/components/sensor/sensor.h"
+#endif
+#ifdef USE_TEXT_SENSOR
+#include "esphome/components/text_sensor/text_sensor.h"
+#endif
+#ifdef USE_ESP8266
+#include "esphome/core/gpio.h"
+#endif
+
+namespace esphome::rowing_machine {
+
+static constexpr uint32_t MICROSECONDS_PER_MILLISECOND = 1000;
+static constexpr uint32_t MILLISECONDS_PER_SECOND = 1000;
+static constexpr uint32_t MILLISECONDS_PER_MINUTE = 60000;
+static constexpr uint32_t MILLISECONDS_PER_HOUR = 3600000;
+static constexpr uint32_t MIN_FILTER_MS = 1;
+static constexpr uint32_t MIN_TIMEOUT_MS = 1;
+static constexpr uint8_t MIN_MAGNETS = 1;
+static constexpr uint8_t MAX_MAGNETS = 255;
+static constexpr uint32_t MIN_DRIVE_DURATION_MS = 500;
+static constexpr uint32_t MIN_RELEASE_DURATION_MS = 750;
+static constexpr uint16_t TARGET_STEP_M = 500;
+static constexpr float POWER_EXPONENT = 3.0f;
+// The stored drag is a per-millisecond log decay rate; the scales turn it into the
+// number the speed formula and the drag sensor report.
+static constexpr float DRAG_SPEED_SCALE = 1000.0f;
+static constexpr float DRAG_SENSOR_SCALE = 1000000.0f;
+/// Scale turning a power change over milliseconds into a per-second force figure.
+static constexpr float CURVE_FORCE_SCALE = 1000.0f;
+static constexpr float DEFAULT_DRAG = -0.0003f;
+static constexpr float RPM_FILTER_ALPHA = 0.6f;
+static constexpr float DRAG_FILTER_ALPHA = 0.3f;
+static constexpr float DURATION_FILTER_ALPHA = 0.3f;
+static constexpr float SPEED_FILTER_ALPHA = 0.02f;
+static constexpr float POWER_FILTER_ALPHA = 0.02f;
+static constexpr size_t CURVE_JSON_MAX_LEN = 48;
+static constexpr size_t TARGET_JSON_MAX_LEN = 34;
+
+/// Exponential moving average of one value stream that can be restarted.
+///
+/// Same arithmetic as sensor::ExponentialMovingAverageFilter with send_every=1, but
+/// without a Sensor parent, a filter chain or any allocation.
+struct EmaFilter {
+  explicit EmaFilter(float alpha) : alpha_(alpha) {}
+
+  /// Forget the accumulated value; the next sample becomes the new average.
+  void reset() { this->value_ = NAN; }
+  /// Push the average towards `sample` and return the new average.
+  float apply(float sample) {
+    if (std::isnan(sample)) {
+      return this->value_;
+    }
+    this->value_ = std::isnan(this->value_) ? sample : (this->alpha_ * sample) + ((1.0f - this->alpha_) * this->value_);
+    return this->value_;
+  }
+  /// NAN while no sample has been applied.
+  float value() const { return this->value_; }
+
+ protected:
+  float alpha_;
+  float value_{NAN};
+};
+
+/// Trapezoidal integrator of a value stream, over time between its own updates.
+///
+/// `scale` converts the elapsed milliseconds into the value's own time base, so
+/// integrating m/s with scale 1/1000 accumulates metres.
+struct TrapezoidIntegrator {
+  explicit TrapezoidIntegrator(float scale) : scale_(scale) {}
+
+  void update(float value, uint32_t now_ms) {
+    if (std::isnan(value)) {
+      return;
+    }
+    if (this->primed_) {
+      const float dt_ms = static_cast<float>(now_ms - this->last_ms_);
+      this->result_ += dt_ms * this->scale_ * ((this->last_value_ + value) / 2.0f);
+    }
+    this->last_value_ = value;
+    this->last_ms_ = now_ms;
+    this->primed_ = true;
+  }
+
+  float result() const { return this->result_; }
+  void reset() {
+    this->result_ = 0.0f;
+    this->last_value_ = 0.0f;
+    this->last_ms_ = 0;
+    this->primed_ = false;
+  }
+
+ protected:
+  float scale_;
+  float result_{0.0f};
+  float last_value_{0.0f};
+  uint32_t last_ms_{0};
+  bool primed_{false};
+};
+
+/// Boat speed in m/s from the flywheel rpm, the wheel travel per revolution
+/// (`speed_magic`) and the stored (negative) drag rate.
+inline float calc_speed(float rpm, float speed_magic, float drag) {
+  if (rpm <= 0.0f) {
+    return 0.0f;
+  }
+  return (speed_magic / 60.0f) * rpm * std::cbrt(-drag * DRAG_SPEED_SCALE);
+}
+
+/// Power in W to move the boat at `speed`.
+inline float calc_power(float speed, float power_magic) {
+  if (speed <= 0.0f) {
+    return 0.0f;
+  }
+  return speed * speed * speed * power_magic;
+}
+
+/// Seconds to cover `distance` metres at `speed`; NAN when the boat is stopped.
+inline float calc_time_per_distance(float speed, float distance) {
+  if (speed <= 0.0f) {
+    return NAN;
+  }
+  return distance / speed;
+}
+
+/// Average log rate of change per millisecond between two rpm samples. Negative
+/// when the flywheel slowed down, which is what the drag model stores.
+inline float calc_log_rate(float start_rpm, float end_rpm, uint32_t duration_ms) {
+  if (duration_ms == 0 || start_rpm <= 0.0f || end_rpm <= 0.0f) {
+    return 0.0f;
+  }
+  return std::log(end_rpm / start_rpm) / static_cast<float>(duration_ms);
+}
+
+/// rpm reached after `duration_ms` at the log rate `rate`.
+inline float calc_rpm_after_rate(float rpm, float rate, uint32_t duration_ms) {
+  return rpm * std::exp(rate * static_cast<float>(duration_ms));
+}
+
+/// Strokes per minute for a drive and a release phase of the given lengths.
+inline float calc_strokes_per_minute(float drive_ms, float release_ms) {
+  const float cycle_ms = drive_ms + release_ms;
+  if (cycle_ms <= 0.0f) {
+    return 0.0f;
+  }
+  return static_cast<float>(MILLISECONDS_PER_MINUTE) / cycle_ms;
+}
+
+/// One sample of the drive force curve, as `{"p":..,"ms":..,"N":..}`.
+/// Returns the number of characters written, or 0 if the buffer was too small.
+inline size_t format_curve_json(char *buf, size_t size, uint32_t pulses, uint32_t duration_ms, int32_t force) {
+  const int written =
+      snprintf(buf, size, R"({"p":%)" PRIu32 R"(,"ms":%)" PRIu32 R"(,"N":%)" PRId32 R"(})", pulses, duration_ms, force);
+  if (written < 0 || static_cast<size_t>(written) >= size) {
+    return 0;
+  }
+  return static_cast<size_t>(written);
+}
+
+/// A passed split time, as `{"m":..,"ms":..}`.
+/// Returns the number of characters written, or 0 if the buffer was too small.
+inline size_t format_target_json(char *buf, size_t size, uint32_t distance_m, uint32_t total_time_ms) {
+  const int written = snprintf(buf, size, R"({"m":%)" PRIu32 R"(,"ms":%)" PRIu32 R"(})", distance_m, total_time_ms);
+  if (written < 0 || static_cast<size_t>(written) >= size) {
+    return 0;
+  }
+  return static_cast<size_t>(written);
+}
+
+#ifdef USE_ESP8266
+/// Tracks a Concept2-style flywheel and derives the rowing statistics of one boat.
+///
+/// The flywheel carries `magnets` magnets; each pulse closes one drive phase and
+/// the following release phase. The component is a binary sensor that is on while
+/// the rower is moving, and publishes per-stroke and per-session entities through
+/// its `sensor`, `binary_sensor` and `text_sensor` platforms.
+class RowingMachine : public binary_sensor::BinarySensor, public Component {
+ public:
+  /// `filter_us` and `timeout_us` arrive as microsecond periods from the schema and
+  /// are converted to milliseconds here; both are clamped to at least one millisecond.
+  RowingMachine(uint32_t filter_us, uint32_t timeout_us, uint8_t magnets, float speed_magic, float power_magic,
+                float max_deceleration)
+      : filter_ms_(std::max(MIN_FILTER_MS, filter_us / MICROSECONDS_PER_MILLISECOND)),
+        timeout_ms_(std::max(MIN_TIMEOUT_MS, timeout_us / MICROSECONDS_PER_MILLISECOND)),
+        magnets_(std::min(std::max(magnets, MIN_MAGNETS), MAX_MAGNETS)),
+        speed_magic_(speed_magic / 60.0f),
+        power_magic_(power_magic),
+        max_deceleration_(max_deceleration) {}
+
+  void setup() override;
+  void loop() override;
+  void dump_config() override;
+  float get_setup_priority() const override { return setup_priority::LATE; }
+
+  /// Zero the session: counters, integrators, filters and the split target.
+  void reset();
+
+  void set_pin(InternalGPIOPin *pin) { this->pin_ = pin; }
+  void set_verbose(bool verbose) { this->verbose_ = verbose; }
+  void set_high_freq_loop(bool high_freq_loop) { this->high_freq_loop_ = high_freq_loop; }
+
+  void set_drive_sensor(binary_sensor::BinarySensor *sensor) { this->drive_out_ = sensor; }
+  void set_release_sensor(binary_sensor::BinarySensor *sensor) { this->release_out_ = sensor; }
+
+#ifdef USE_SENSOR
+  void set_speed_sensor(sensor::Sensor *sensor) { this->speed_out_ = sensor; }
+  void set_split_sensor(sensor::Sensor *sensor) { this->split_out_ = sensor; }
+  void set_power_sensor(sensor::Sensor *sensor) { this->power_out_ = sensor; }
+  void set_distance_sensor(sensor::Sensor *sensor) { this->distance_out_ = sensor; }
+  void set_work_sensor(sensor::Sensor *sensor) { this->work_out_ = sensor; }
+  void set_strokes_sensor(sensor::Sensor *sensor) { this->strokes_out_ = sensor; }
+  void set_total_time_sensor(sensor::Sensor *sensor) { this->total_time_out_ = sensor; }
+  void set_drag_sensor(sensor::Sensor *sensor) { this->drag_out_ = sensor; }
+  void set_div_ratio_sensor(sensor::Sensor *sensor) { this->div_ratio_out_ = sensor; }
+  void set_spm_sensor(sensor::Sensor *sensor) { this->spm_out_ = sensor; }
+  void set_drive_duration_sensor(sensor::Sensor *sensor) { this->drive_duration_out_ = sensor; }
+  void set_release_duration_sensor(sensor::Sensor *sensor) { this->release_duration_out_ = sensor; }
+  void set_drive_length_sensor(sensor::Sensor *sensor) { this->drive_length_out_ = sensor; }
+#endif
+#ifdef USE_TEXT_SENSOR
+  /// Registering the force curve output also turns the curve stream on.
+  void set_curve_sensor(text_sensor::TextSensor *sensor) {
+    this->curve_out_ = sensor;
+    this->curve_enabled_ = true;
+  }
+  void set_target_sensor(text_sensor::TextSensor *sensor) { this->target_out_ = sensor; }
+#endif
+
+ protected:
+  static void gpio_intr(RowingMachine *machine);
+
+  void handle_running_();
+  void handle_stopped_();
+  void handle_drive_phase_();
+  void handle_release_phase_();
+  void clamp_rpm_();
+
+  void update_speed_raw_(float speed);
+  void update_power_raw_(float power);
+  void update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter);
+  void init_drag_();
+
+  void set_drive_phase_(bool active);
+  void set_release_phase_(bool active);
+
+  void publish_all_();
+  void publish_speed_(bool publish_split = true);
+  void publish_power_();
+  void publish_integrals_();
+  void publish_totals_();
+  void publish_stroke_stats_();
+  void publish_target_();
+  void publish_curve_(uint32_t pulses, uint32_t duration_ms, int32_t force);
+  /// Force figure of a curve sample: the power change since the previous pulse per second.
+  int32_t curve_force_() const;
+  void publish_initial_states_();
+
+  void log_settings_() const;
+  void log_live_stats_() const;
+
+  // settings
+  InternalGPIOPin *pin_{nullptr};
+  const uint32_t filter_ms_;
+  const uint32_t timeout_ms_;
+  const uint8_t magnets_;
+  const float speed_magic_;
+  const float power_magic_;
+  const float max_deceleration_;  // 0 turns the deceleration clamp off
+  bool high_freq_loop_{false};
+  bool verbose_{false};
+  bool curve_enabled_{false};
+
+  HighFrequencyLoopRequester high_freq_;
+
+  // pulse input, written by the interrupt handler
+  ISRInternalGPIOPin isr_pin_;
+  volatile uint32_t last_detected_edge_ms_{0};
+  volatile uint32_t last_valid_low_edge_ms_{0};
+  volatile uint32_t pulse_width_ms_{0};
+  volatile uint32_t total_pulses_{0};
+  volatile bool pin_is_high_{false};
+  volatile bool has_detected_edge_{false};
+  volatile bool has_valid_low_edge_{false};
+  Deduplicator<uint32_t> low_edge_dedupe_;
+
+  // the pulse being processed
+  uint32_t tick_ms_{0};
+  uint32_t edge_ms_{0};
+  uint32_t edge_pulse_width_ms_{0};
+  uint32_t edge_delta_t_ms_{0};
+  uint32_t last_edge_ms_{0};
+  uint32_t tick_delta_t_ms_{0};
+  uint32_t last_tick_ms_{0};
+  uint32_t total_pulses_at_edge_{0};
+  uint32_t last_total_pulses_{0};
+
+  float raw_rpm_{0.0f};
+  float clamped_rpm_{0.0f};
+  float avg_rpm_{0.0f};
+  float last_avg_rpm_{0.0f};
+  float last_clamped_rpm_{0.0f};
+  bool filter_rpm_{false};
+  EmaFilter rpm_filter_{RPM_FILTER_ALPHA};
+  EmaFilter drag_filter_{DRAG_FILTER_ALPHA};
+  EmaFilter speed_filter_{SPEED_FILTER_ALPHA};
+  EmaFilter power_filter_{POWER_FILTER_ALPHA};
+  EmaFilter drive_length_filter_{DURATION_FILTER_ALPHA};
+  EmaFilter release_length_filter_{DURATION_FILTER_ALPHA};
+  float speed_raw_{0.0f};
+  float power_raw_{0.0f};
+  float last_power_raw_{0.0f};
+  TrapezoidIntegrator distance_integrator_{1.0f / MILLISECONDS_PER_SECOND};
+  TrapezoidIntegrator work_integrator_{1.0f / MILLISECONDS_PER_HOUR};
+
+  // session
+  uint32_t total_time_ms_{0};
+  uint16_t total_strokes_{0};
+  uint32_t next_target_m_{TARGET_STEP_M};
+  bool is_running_{false};
+  bool is_drive_phase_{false};
+  bool has_valid_stroke_{false};
+
+  // current stroke
+  uint32_t drive_in_ms_{0};
+  uint32_t drive_in_pulses_{0};
+  float drive_in_rpm_{0.0f};
+  uint32_t release_in_ms_{0};
+  float release_in_rpm_{0.0f};
+
+  // outputs
+  binary_sensor::BinarySensor *drive_out_{nullptr};
+  binary_sensor::BinarySensor *release_out_{nullptr};
+#ifdef USE_SENSOR
+  sensor::Sensor *speed_out_{nullptr};
+  sensor::Sensor *split_out_{nullptr};
+  sensor::Sensor *power_out_{nullptr};
+  sensor::Sensor *distance_out_{nullptr};
+  sensor::Sensor *work_out_{nullptr};
+  sensor::Sensor *strokes_out_{nullptr};
+  sensor::Sensor *total_time_out_{nullptr};
+  sensor::Sensor *drag_out_{nullptr};
+  sensor::Sensor *div_ratio_out_{nullptr};
+  sensor::Sensor *spm_out_{nullptr};
+  sensor::Sensor *drive_duration_out_{nullptr};
+  sensor::Sensor *release_duration_out_{nullptr};
+  sensor::Sensor *drive_length_out_{nullptr};
+#endif
+#ifdef USE_TEXT_SENSOR
+  text_sensor::TextSensor *curve_out_{nullptr};
+  text_sensor::TextSensor *target_out_{nullptr};
+#endif
+};
+#endif  // USE_ESP8266
+
+}  // namespace esphome::rowing_machine

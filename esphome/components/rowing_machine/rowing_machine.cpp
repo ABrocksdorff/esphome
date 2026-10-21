@@ -1,0 +1,477 @@
+#include "rowing_machine.h"
+
+#include "esphome/core/application.h"
+#include "esphome/core/log.h"
+
+namespace esphome::rowing_machine {
+
+ESPHOME_LOG_TAG(TAG, "rowing_machine");
+
+#ifdef USE_ESP8266
+
+void RowingMachine::setup() {
+  ESP_LOGCONFIG(TAG, "Setting up ...");
+  this->pin_->setup();
+  this->isr_pin_ = this->pin_->to_isr();
+  this->pin_->attach_interrupt(RowingMachine::gpio_intr, this, gpio::INTERRUPT_ANY_EDGE);
+
+  this->pin_is_high_ = this->isr_pin_.digital_read();
+  // A single magnet gives an rpm straight from the pulse width; several magnets need
+  // smoothing because only a fraction of a revolution is measured per pulse.
+  this->filter_rpm_ = this->magnets_ > MIN_MAGNETS;
+  this->init_drag_();
+  this->publish_initial_states_();
+}
+
+void RowingMachine::loop() {
+  const uint32_t now = App.get_loop_component_start_time();
+  this->tick_ms_ = now;
+
+  // Copy the values the interrupt handler writes so the arithmetic below cannot
+  // see a half-updated set, which could overflow into a nonsense stroke.
+  const uint32_t last_valid_low_edge_ms = this->last_valid_low_edge_ms_;
+  const bool has_valid_low_edge = this->has_valid_low_edge_;
+
+  if (has_valid_low_edge && (now - last_valid_low_edge_ms > this->timeout_ms_)) {
+    ESP_LOGD(TAG, "No pulse for %" PRIu32 " ms, assuming stopped", now - last_valid_low_edge_ms);
+    this->pulse_width_ms_ = 0;
+    this->last_detected_edge_ms_ = 0;
+    this->last_valid_low_edge_ms_ = 0;
+    this->has_detected_edge_ = false;
+    this->has_valid_low_edge_ = false;
+  }
+
+  if (!this->low_edge_dedupe_.next(last_valid_low_edge_ms)) {
+    return;
+  }
+
+  this->edge_ms_ = last_valid_low_edge_ms;
+  this->edge_pulse_width_ms_ = this->pulse_width_ms_;
+  this->edge_delta_t_ms_ = this->edge_ms_ - this->last_edge_ms_;
+  this->tick_delta_t_ms_ = now - this->last_tick_ms_;
+  this->total_pulses_at_edge_ = this->total_pulses_;
+
+  if (this->edge_pulse_width_ms_ == 0) {
+    // No pulse width means the flywheel has stopped turning.
+    this->avg_rpm_ = 0.0f;
+    this->handle_stopped_();
+    return;
+  }
+
+  this->raw_rpm_ =
+      static_cast<float>(MILLISECONDS_PER_MINUTE) / (static_cast<float>(this->edge_pulse_width_ms_) * this->magnets_);
+  this->clamped_rpm_ = this->raw_rpm_;
+  this->clamp_rpm_();
+  this->avg_rpm_ = this->filter_rpm_ ? this->rpm_filter_.apply(this->clamped_rpm_) : this->clamped_rpm_;
+
+  this->handle_running_();
+  this->publish_target_();
+
+  this->last_edge_ms_ = this->edge_ms_;
+  this->last_tick_ms_ = now;
+  this->last_avg_rpm_ = this->avg_rpm_;
+  this->last_clamped_rpm_ = this->clamped_rpm_;
+  this->last_power_raw_ = this->power_raw_;
+  this->last_total_pulses_ = this->total_pulses_at_edge_;
+}
+
+void RowingMachine::clamp_rpm_() {
+  if (this->max_deceleration_ <= 0.0f) {
+    return;
+  }
+  // The measured rpm cannot fall faster than the drag model allows; max_deceleration_
+  // gives a little rope above that so a short missed pulse is not read as a hard brake.
+  const float floor_rpm =
+      this->max_deceleration_ *
+      calc_rpm_after_rate(this->last_clamped_rpm_, this->drag_filter_.value(), this->edge_delta_t_ms_);
+  if (this->clamped_rpm_ < floor_rpm) {
+    if (this->verbose_) {
+      ESP_LOGW(TAG, "rpm %.1f below drag floor %.1f, clamping", this->clamped_rpm_, floor_rpm);
+    }
+    this->clamped_rpm_ = floor_rpm;
+  }
+}
+
+void RowingMachine::handle_running_() {
+  if (this->verbose_) {
+    ESP_LOGD(TAG, "Pulse %" PRIu32 " delta %" PRIu32 " ms", this->total_pulses_at_edge_, this->edge_delta_t_ms_);
+  }
+  if (!this->is_running_) {
+    this->is_running_ = true;
+    if (this->high_freq_loop_) {
+      this->high_freq_.start();
+      ESP_LOGD(TAG, "High frequency loop requested");
+    }
+    this->update_speed_raw_(0.0f);
+    this->log_settings_();
+    this->publish_state(true);
+  } else {
+    this->total_time_ms_ += this->tick_delta_t_ms_;
+    this->update_speed_raw_(calc_speed(this->avg_rpm_, this->speed_magic_, this->drag_filter_.value()));
+  }
+
+  if (this->is_drive_phase_) {
+    this->handle_drive_phase_();
+  } else {
+    this->handle_release_phase_();
+  }
+}
+
+void RowingMachine::handle_stopped_() {
+  if (!this->is_running_) {
+    return;
+  }
+  this->is_running_ = false;
+  if (this->high_freq_loop_) {
+    this->high_freq_.stop();
+    ESP_LOGD(TAG, "High frequency loop released");
+  }
+  if (this->has_valid_stroke_) {
+    // The flywheel kept slowing down after the last release phase was measured.
+    const uint32_t duration_ms = this->last_edge_ms_ - this->release_in_ms_;
+    this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, false);
+  }
+  this->has_valid_stroke_ = false;
+  this->update_speed_raw_(0.0f);
+  this->set_drive_phase_(false);
+  this->set_release_phase_(false);
+  this->publish_speed_(false);
+  this->publish_power_();
+  this->publish_totals_();
+  this->publish_integrals_();
+  this->release_in_ms_ = 0;
+  this->drive_in_ms_ = 0;
+  this->publish_state(false);
+  this->log_live_stats_();
+}
+
+void RowingMachine::handle_drive_phase_() {
+  const uint32_t duration_ms = this->edge_ms_ - this->drive_in_ms_;
+  if (this->avg_rpm_ < this->last_avg_rpm_ && duration_ms > MIN_DRIVE_DURATION_MS) {
+    this->release_in_rpm_ = this->avg_rpm_;
+    this->release_in_ms_ = this->edge_ms_;
+    this->drive_length_filter_.apply(static_cast<float>(duration_ms));
+    const uint32_t drive_pulses = this->total_pulses_at_edge_ - this->drive_in_pulses_;
+    if (this->curve_enabled_) {
+      this->publish_curve_(drive_pulses, duration_ms, 0);
+    }
+    this->set_drive_phase_(false);
+#ifdef USE_SENSOR
+    if (this->drive_length_out_ != nullptr) {
+      this->drive_length_out_->publish_state(static_cast<float>(drive_pulses));
+    }
+#endif
+    this->publish_all_();
+    this->set_release_phase_(true);
+  } else if (this->curve_enabled_) {
+    this->publish_curve_(this->total_pulses_at_edge_ - this->drive_in_pulses_, duration_ms, this->curve_force_());
+  }
+}
+
+void RowingMachine::handle_release_phase_() {
+  const uint32_t duration_ms = this->edge_ms_ - this->release_in_ms_;
+  if (this->avg_rpm_ > this->last_avg_rpm_ && duration_ms > MIN_RELEASE_DURATION_MS) {
+    this->set_release_phase_(false);
+    this->set_drive_phase_(true);
+    if (this->curve_enabled_) {
+      this->publish_curve_(0, 0, 0);
+    }
+    if (this->has_valid_stroke_) {
+      this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, true);
+      // The drive phase is taken from the pulse before the release ended, so the
+      // first acceleration sample is not counted twice.
+      this->drive_in_ms_ = this->last_edge_ms_;
+      this->drive_in_pulses_ = this->last_total_pulses_;
+      this->drive_in_rpm_ = this->last_avg_rpm_;
+      if (this->curve_enabled_) {
+        this->publish_curve_(this->total_pulses_at_edge_ - this->drive_in_pulses_, this->edge_delta_t_ms_,
+                             this->curve_force_());
+      }
+      this->release_length_filter_.apply(static_cast<float>(duration_ms));
+    } else {
+      // The first stroke has no release phase to measure a drag against.
+      this->has_valid_stroke_ = true;
+      this->drive_in_ms_ = this->edge_ms_;
+      this->drive_in_pulses_ = this->total_pulses_at_edge_;
+      this->drive_in_rpm_ = this->avg_rpm_;
+    }
+    this->total_strokes_++;
+  }
+}
+
+void RowingMachine::update_speed_raw_(float speed) {
+  this->speed_raw_ = speed;
+  this->speed_filter_.apply(speed);
+  this->distance_integrator_.update(speed, this->tick_ms_);
+  this->update_power_raw_(calc_power(speed, this->power_magic_));
+}
+
+void RowingMachine::update_power_raw_(float power) {
+  this->power_raw_ = power;
+  this->power_filter_.apply(power);
+  this->work_integrator_.update(power, this->tick_ms_);
+}
+
+void RowingMachine::update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter) {
+  if (this->verbose_) {
+    ESP_LOGD(TAG, "Drag from %.1f to %.1f rpm over %" PRIu32 " ms", start_rpm, end_rpm, duration_ms);
+  }
+  const float rate = calc_log_rate(start_rpm, end_rpm, duration_ms);
+  if (rate >= 0.0f) {
+    ESP_LOGW(TAG, "Discarding drag value %.6f", -rate);
+    return;
+  }
+  if (this->verbose_ || duration_ms > this->timeout_ms_) {
+    ESP_LOGD(TAG, "Drag value: %.6f", -rate);
+  }
+  if (to_filter) {
+    this->drag_filter_.apply(rate);
+  }
+}
+
+void RowingMachine::init_drag_() {
+  this->drag_filter_.reset();
+  this->drag_filter_.apply(DEFAULT_DRAG);
+}
+
+void RowingMachine::set_drive_phase_(bool active) {
+  this->is_drive_phase_ = active;
+  if (this->drive_out_ != nullptr) {
+    this->drive_out_->publish_state(active);
+  }
+}
+
+void RowingMachine::set_release_phase_(bool active) {
+  if (this->release_out_ != nullptr) {
+    this->release_out_->publish_state(active);
+  }
+}
+
+int32_t RowingMachine::curve_force_() const {
+  if (this->edge_delta_t_ms_ == 0) {
+    return 0;
+  }
+  const float power_change = (this->power_raw_ - this->last_power_raw_) / static_cast<float>(this->edge_delta_t_ms_);
+  return static_cast<int32_t>(power_change * CURVE_FORCE_SCALE);
+}
+
+void RowingMachine::publish_all_() {
+  this->publish_totals_();
+  this->publish_speed_();
+  this->publish_integrals_();
+  this->publish_power_();
+  this->publish_stroke_stats_();
+}
+
+void RowingMachine::publish_speed_(bool publish_split) {
+#ifdef USE_SENSOR
+  if (this->speed_out_ != nullptr) {
+    this->speed_out_->publish_state(this->speed_raw_ > 0.0f ? this->speed_filter_.value() : 0.0f);
+  }
+  if (publish_split && this->split_out_ != nullptr) {
+    this->split_out_->publish_state(calc_time_per_distance(this->speed_filter_.value(), TARGET_STEP_M));
+  }
+#endif
+}
+
+void RowingMachine::publish_power_() {
+#ifdef USE_SENSOR
+  if (this->power_out_ != nullptr) {
+    this->power_out_->publish_state(this->power_raw_ > 0.0f ? this->power_filter_.value() : 0.0f);
+  }
+#endif
+}
+
+void RowingMachine::publish_integrals_() {
+#ifdef USE_SENSOR
+  if (this->distance_out_ != nullptr) {
+    this->distance_out_->publish_state(this->distance_integrator_.result());
+  }
+  if (this->work_out_ != nullptr) {
+    this->work_out_->publish_state(this->work_integrator_.result());
+  }
+#endif
+}
+
+void RowingMachine::publish_totals_() {
+#ifdef USE_SENSOR
+  if (this->total_time_out_ != nullptr) {
+    this->total_time_out_->publish_state(static_cast<float>(this->total_time_ms_) / MILLISECONDS_PER_SECOND);
+  }
+  if (this->strokes_out_ != nullptr) {
+    this->strokes_out_->publish_state(static_cast<float>(this->total_strokes_));
+  }
+#endif
+}
+
+void RowingMachine::publish_stroke_stats_() {
+#ifdef USE_SENSOR
+  if (this->drag_out_ != nullptr) {
+    this->drag_out_->publish_state(-this->drag_filter_.value() * DRAG_SENSOR_SCALE);
+  }
+  const float drive_ms = this->drive_length_filter_.value();
+  const float release_ms = this->release_length_filter_.value();
+  if (drive_ms > 0.0f && release_ms > 0.0f) {
+    if (this->release_duration_out_ != nullptr) {
+      this->release_duration_out_->publish_state(release_ms);
+    }
+    if (this->drive_duration_out_ != nullptr) {
+      this->drive_duration_out_->publish_state(drive_ms);
+    }
+    if (this->div_ratio_out_ != nullptr) {
+      this->div_ratio_out_->publish_state(release_ms / drive_ms);
+    }
+    if (this->spm_out_ != nullptr) {
+      this->spm_out_->publish_state(calc_strokes_per_minute(drive_ms, release_ms));
+    }
+  }
+#endif
+}
+
+void RowingMachine::publish_target_() {
+#ifdef USE_TEXT_SENSOR
+  if (this->target_out_ == nullptr || this->distance_integrator_.result() < static_cast<float>(this->next_target_m_)) {
+    return;
+  }
+  char buf[TARGET_JSON_MAX_LEN];
+  const size_t len = format_target_json(buf, sizeof(buf), this->next_target_m_, this->total_time_ms_);
+  if (len > 0) {
+    this->target_out_->publish_state(buf, len);
+  }
+  this->next_target_m_ += TARGET_STEP_M;
+#endif
+}
+
+void RowingMachine::publish_curve_(uint32_t pulses, uint32_t duration_ms, int32_t force) {
+#ifdef USE_TEXT_SENSOR
+  if (this->curve_out_ == nullptr) {
+    return;
+  }
+  char buf[CURVE_JSON_MAX_LEN];
+  const size_t len = format_curve_json(buf, sizeof(buf), pulses, duration_ms, force);
+  if (len > 0) {
+    this->curve_out_->publish_state(buf, len);
+  }
+#endif
+}
+
+void RowingMachine::publish_initial_states_() {
+  if (this->drive_out_ != nullptr) {
+    this->drive_out_->publish_initial_state(false);
+  }
+  if (this->release_out_ != nullptr) {
+    this->release_out_->publish_initial_state(false);
+  }
+#ifdef USE_SENSOR
+  if (this->speed_out_ != nullptr) {
+    this->speed_out_->publish_state(0.0f);
+  }
+  if (this->split_out_ != nullptr) {
+    this->split_out_->publish_state(0.0f);
+  }
+  if (this->power_out_ != nullptr) {
+    this->power_out_->publish_state(0.0f);
+  }
+  if (this->distance_out_ != nullptr) {
+    this->distance_out_->publish_state(0.0f);
+  }
+  if (this->work_out_ != nullptr) {
+    this->work_out_->publish_state(0.0f);
+  }
+  if (this->strokes_out_ != nullptr) {
+    this->strokes_out_->publish_state(0.0f);
+  }
+  if (this->total_time_out_ != nullptr) {
+    this->total_time_out_->publish_state(0.0f);
+  }
+  if (this->drag_out_ != nullptr) {
+    this->drag_out_->publish_state(-this->drag_filter_.value() * DRAG_SENSOR_SCALE);
+  }
+#endif
+}
+
+void RowingMachine::reset() {
+  this->total_time_ms_ = 0;
+  this->total_strokes_ = 0;
+  this->next_target_m_ = TARGET_STEP_M;
+  this->rpm_filter_.reset();
+  this->speed_filter_.reset();
+  this->power_filter_.reset();
+  this->drive_length_filter_.reset();
+  this->release_length_filter_.reset();
+  this->distance_integrator_.reset();
+  this->work_integrator_.reset();
+  this->init_drag_();
+  // The flywheel pulse counter is deliberately left alone: every stroke measure is a
+  // difference, and zeroing it mid-stroke would wrap the next drive length.
+  this->publish_initial_states_();
+  ESP_LOGD(TAG, "Session reset");
+}
+
+void RowingMachine::log_settings_() const {
+  ESP_LOGD(TAG, "Rowing started: speed magic %.4f, power magic %.4f, magnets %u", this->speed_magic_ * 60.0f,
+           this->power_magic_, this->magnets_);
+  this->log_live_stats_();
+}
+
+void RowingMachine::log_live_stats_() const {
+  if (this->max_deceleration_ > 0.0f) {
+    ESP_LOGD(TAG, "Max deceleration factor: %.6f", this->max_deceleration_);
+  } else {
+    ESP_LOGD(TAG, "Max deceleration clamp disabled");
+  }
+  ESP_LOGD(TAG, "Current drag: %.1f", -this->drag_filter_.value() * DRAG_SENSOR_SCALE);
+}
+
+void RowingMachine::dump_config() {
+  LOG_BINARY_SENSOR("", "Rowing Machine", this);
+  LOG_PIN("  Pin: ", this->pin_);
+  ESP_LOGCONFIG(TAG, "  Magnets: %u", this->magnets_);
+  ESP_LOGCONFIG(TAG, "  Filtering pulses shorter than %" PRIu32 " ms", this->filter_ms_);
+  ESP_LOGCONFIG(TAG, "  Assuming stopped after %" PRIu32 " ms without a pulse", this->timeout_ms_);
+  ESP_LOGCONFIG(TAG, "  Speed magic: %.4f", this->speed_magic_ * 60.0f);
+  ESP_LOGCONFIG(TAG, "  Power magic: %.4f", this->power_magic_);
+  if (this->max_deceleration_ > 0.0f) {
+    ESP_LOGCONFIG(TAG, "  Max deceleration factor: %.6f", this->max_deceleration_);
+  } else {
+    ESP_LOGCONFIG(TAG, "  Max deceleration clamp disabled");
+  }
+  if (this->high_freq_loop_) {
+    ESP_LOGCONFIG(TAG, "  High frequency loop while rowing");
+  }
+  if (this->curve_enabled_) {
+    ESP_LOGCONFIG(TAG, "  Force curve stream enabled");
+  }
+}
+
+void IRAM_ATTR RowingMachine::gpio_intr(RowingMachine *machine) {
+  // Stamp first, so every measurement in the handler shares one point in time.
+  const uint32_t now = millis();
+  const bool pin_val = machine->isr_pin_.digital_read();
+  // Ignore bouncing edges and leave the handler as early as possible.
+  if (pin_val == machine->pin_is_high_) {
+    return;
+  }
+  // Only count an edge once the level has held for the configured filter time.
+  if (machine->has_detected_edge_ && (now - machine->last_detected_edge_ms_ > machine->filter_ms_)) {
+    if (pin_val) {
+      machine->pin_is_high_ = true;
+    } else {
+      // A pulse is complete when a long enough low level follows a valid one.
+      const uint32_t pulses = machine->total_pulses_ + 1;
+      machine->total_pulses_ = pulses;
+      if (machine->has_valid_low_edge_) {
+        machine->pulse_width_ms_ = machine->last_detected_edge_ms_ - machine->last_valid_low_edge_ms_;
+      }
+      machine->has_valid_low_edge_ = true;
+      machine->last_valid_low_edge_ms_ = machine->last_detected_edge_ms_;
+      machine->pin_is_high_ = false;
+    }
+  }
+  machine->has_detected_edge_ = true;
+  machine->last_detected_edge_ms_ = now;
+}
+
+#endif  // USE_ESP8266
+
+}  // namespace esphome::rowing_machine

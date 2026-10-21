@@ -1,0 +1,21 @@
+#pragma once
+
+#include "esphome/components/button/button.h"
+#include "../rowing_machine.h"
+
+namespace esphome::rowing_machine {
+
+#ifdef USE_ESP8266
+/// Clears the session counters, integrators and filters of the rowing machine.
+class ResetStatsButton final : public button::Button {
+ public:
+  explicit ResetStatsButton(RowingMachine *parent) : parent_(parent) {}
+
+ protected:
+  void press_action() override { this->parent_->reset(); }
+
+  RowingMachine *parent_;
+};
+#endif  // USE_ESP8266
+
+}  // namespace esphome::rowing_machine
