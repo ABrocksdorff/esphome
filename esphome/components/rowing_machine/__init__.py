@@ -1,4 +1,5 @@
 import math
+from typing import Any
 
 import esphome.codegen as cg
 from esphome.components.binary_sensor import (
@@ -6,11 +7,7 @@ from esphome.components.binary_sensor import (
     binary_sensor_schema,
     new_binary_sensor,
 )
-from esphome.components.pulse_meter.sensor import (
-    validate_internal_filter,
-    validate_pulse_meter_pin,
-    validate_timeout,
-)
+from esphome.components.pulse_meter.sensor import validate_pulse_meter_pin
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_DEBUG,
@@ -19,6 +16,7 @@ from esphome.const import (
     CONF_TIMEOUT,
     PLATFORM_ESP8266,
 )
+from esphome.core import TimePeriodMicroseconds
 from esphome.types import ConfigType
 
 CODEOWNERS = ["@ABrocksdorff"]
@@ -35,6 +33,31 @@ CONF_ROWING_MACHINE_ID = "rowing_machine_id"
 DEFAULT_SPEED_MAGIC = round(math.pi * 0.55, 6)
 DEFAULT_POWER_MAGIC = 2.8
 DEFAULT_MAX_DECELERATION = 0.995
+
+# Both periods are floored at a millisecond by the firmware and counted in microsecond
+# fields, so the schema rejects what it would otherwise quietly change.
+MIN_FILTER_MS = 1
+MIN_TIMEOUT_MS = 1
+MAX_TIMEOUT_MINUTES = 15
+
+
+def validate_internal_filter(value: Any) -> TimePeriodMicroseconds:
+    """Reject a pulse debounce shorter than the firmware floor."""
+    period = cv.positive_time_period_microseconds(value)
+    if period.total_milliseconds < MIN_FILTER_MS:
+        raise cv.Invalid(f"Internal filter must be at least {MIN_FILTER_MS}ms")
+    return period
+
+
+def validate_timeout(value: Any) -> TimePeriodMicroseconds:
+    """Reject a stopped-flywheel period the firmware cannot count or that no erg reaches."""
+    period = cv.positive_time_period_microseconds(value)
+    if period.total_milliseconds < MIN_TIMEOUT_MS:
+        raise cv.Invalid(f"Timeout must be at least {MIN_TIMEOUT_MS}ms")
+    if period.total_minutes > MAX_TIMEOUT_MINUTES:
+        raise cv.Invalid(f"Timeout must be at most {MAX_TIMEOUT_MINUTES} minutes")
+    return period
+
 
 rowing_machine_ns = cg.esphome_ns.namespace("rowing_machine")
 RowingMachine = rowing_machine_ns.class_("RowingMachine", BinarySensor, cg.Component)
