@@ -244,11 +244,11 @@ class RowingProbe : public RowingMachine {
 
 TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   RowingProbe rower;
-  sensor::Sensor strokes, drive_length, spm, div_ratio;
+  sensor::Sensor strokes, drive_length, stroke_rate, div_ratio;
   binary_sensor::BinarySensor drive, release;
   rower.set_strokes_sensor(&strokes);
   rower.set_drive_length_sensor(&drive_length);
-  rower.set_spm_sensor(&spm);
+  rower.set_stroke_rate_sensor(&stroke_rate);
   rower.set_div_ratio_sensor(&div_ratio);
   rower.set_drive_sensor(&drive);
   rower.set_release_sensor(&release);
@@ -268,7 +268,7 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   EXPECT_TRUE(release.get_state());
   EXPECT_FLOAT_EQ(strokes.get_state(), 0.0f);
   EXPECT_FLOAT_EQ(drive_length.get_state(), 1.0f);
-  EXPECT_FALSE(spm.has_state());
+  EXPECT_FALSE(stroke_rate.has_state());
 
   rower.feed_pulse(4200, 90);
   rower.run_loop(4200);
@@ -280,19 +280,19 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   EXPECT_FLOAT_EQ(strokes.get_state(), 1.0f);
   EXPECT_FLOAT_EQ(drive_length.get_state(), 2.0f);
   // The drive lengths averaged to 2080 ms and the release measured 1600 ms.
-  EXPECT_NEAR(spm.get_state(), 60000.0f / 3680.0f, 0.01f);
+  EXPECT_NEAR(stroke_rate.get_state(), 60000.0f / 3680.0f, 0.01f);
   EXPECT_NEAR(div_ratio.get_state(), 1600.0f / 2080.0f, 0.01f);
 }
 
 TEST(RowingPhase, BootStatesReportAStoppedSession) {
   RowingProbe rower;
   binary_sensor::BinarySensor drive, release;
-  sensor::Sensor speed, drag, spm;
+  sensor::Sensor speed, drag, stroke_rate;
   rower.set_drive_sensor(&drive);
   rower.set_release_sensor(&release);
   rower.set_speed_sensor(&speed);
   rower.set_drag_sensor(&drag);
-  rower.set_spm_sensor(&spm);
+  rower.set_stroke_rate_sensor(&stroke_rate);
 
   rower.publish_boot_states();
   EXPECT_TRUE(rower.has_state());
@@ -303,7 +303,7 @@ TEST(RowingPhase, BootStatesReportAStoppedSession) {
   EXPECT_FALSE(release.get_state());
   EXPECT_FLOAT_EQ(speed.get_state(), 0.0f);
   EXPECT_NEAR(drag.get_state(), 300.0f, 0.01f);
-  EXPECT_FALSE(spm.has_state());
+  EXPECT_FALSE(stroke_rate.has_state());
 }
 
 TEST(RowingPhase, GapLongerThanTheTimeoutEndsTheSession) {

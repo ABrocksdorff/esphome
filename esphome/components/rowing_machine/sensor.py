@@ -41,7 +41,7 @@ CONF_WORK = "work"
 CONF_STROKES = "strokes"
 CONF_TOTAL_TIME = "total_time"
 CONF_DRAG = "drag"
-CONF_SPM = "spm"
+CONF_STROKE_RATE = "stroke_rate"
 CONF_DRIVE_DURATION = "drive_duration"
 CONF_RELEASE_DURATION = "release_duration"
 CONF_DRIVE_LENGTH = "drive_length"
@@ -99,7 +99,7 @@ CONFIG_SCHEMA = cv.Schema(
             accuracy_decimals=2,
             state_class=STATE_CLASS_MEASUREMENT,
         ),
-        cv.Optional(CONF_SPM): sensor.sensor_schema(
+        cv.Optional(CONF_STROKE_RATE): sensor.sensor_schema(
             unit_of_measurement=UNIT_STROKES_PER_MINUTE,
             accuracy_decimals=0,
             state_class=STATE_CLASS_MEASUREMENT,
@@ -139,7 +139,7 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_TOTAL_TIME, hub.set_total_time_sensor)
     await sensors(CONF_DRAG, hub.set_drag_sensor)
     await sensors(CONF_DIV_RATIO, hub.set_div_ratio_sensor)
-    await sensors(CONF_SPM, hub.set_spm_sensor)
+    await sensors(CONF_STROKE_RATE, hub.set_stroke_rate_sensor)
     await sensors(CONF_DRIVE_DURATION, hub.set_drive_duration_sensor)
     await sensors(CONF_RELEASE_DURATION, hub.set_release_duration_sensor)
     await sensors(CONF_DRIVE_LENGTH, hub.set_drive_length_sensor)

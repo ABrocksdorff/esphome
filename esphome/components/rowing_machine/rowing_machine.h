@@ -239,7 +239,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void set_total_time_sensor(sensor::Sensor *sensor) { this->total_time_out_ = sensor; }
   void set_drag_sensor(sensor::Sensor *sensor) { this->drag_out_ = sensor; }
   void set_div_ratio_sensor(sensor::Sensor *sensor) { this->div_ratio_out_ = sensor; }
-  void set_spm_sensor(sensor::Sensor *sensor) { this->spm_out_ = sensor; }
+  void set_stroke_rate_sensor(sensor::Sensor *sensor) { this->stroke_rate_out_ = sensor; }
   void set_drive_duration_sensor(sensor::Sensor *sensor) { this->drive_duration_out_ = sensor; }
   void set_release_duration_sensor(sensor::Sensor *sensor) { this->release_duration_out_ = sensor; }
   void set_drive_length_sensor(sensor::Sensor *sensor) { this->drive_length_out_ = sensor; }
@@ -369,7 +369,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   sensor::Sensor *total_time_out_{nullptr};
   sensor::Sensor *drag_out_{nullptr};
   sensor::Sensor *div_ratio_out_{nullptr};
-  sensor::Sensor *spm_out_{nullptr};
+  sensor::Sensor *stroke_rate_out_{nullptr};
   sensor::Sensor *drive_duration_out_{nullptr};
   sensor::Sensor *release_duration_out_{nullptr};
   sensor::Sensor *drive_length_out_{nullptr};

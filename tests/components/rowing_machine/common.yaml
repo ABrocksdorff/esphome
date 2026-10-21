@@ -31,7 +31,7 @@ sensor:
       name: Drag
     div_ratio:
       name: Drive Release Ratio
-    spm:
+    stroke_rate:
       name: Stroke Rate
     drive_duration:
       name: Drive Duration

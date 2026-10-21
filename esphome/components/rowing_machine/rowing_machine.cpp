@@ -322,8 +322,8 @@ void RowingMachine::publish_stroke_stats_() {
     if (this->div_ratio_out_ != nullptr) {
       this->div_ratio_out_->publish_state(release_ms / drive_ms);
     }
-    if (this->spm_out_ != nullptr) {
-      this->spm_out_->publish_state(calc_strokes_per_minute(drive_ms, release_ms));
+    if (this->stroke_rate_out_ != nullptr) {
+      this->stroke_rate_out_->publish_state(calc_strokes_per_minute(drive_ms, release_ms));
     }
   }
 #endif

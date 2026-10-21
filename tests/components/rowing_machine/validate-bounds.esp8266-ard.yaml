@@ -14,7 +14,7 @@ rowing_machine:
 
 sensor:
   - platform: rowing_machine
-    spm:
+    stroke_rate:
       name: Stroke Rate
     div_ratio:
       name: Drive Release Ratio
