@@ -1,0 +1,25 @@
+# Config-only test: the widest accepted values, and platform blocks that resolve
+# the hub by type instead of naming an id.
+rowing_machine:
+  name: Rower Bounds
+  pin: D3
+  magnets: 64
+  internal_filter: 1ms
+  timeout: 60min
+  speed_magic: 3.0
+  power_magic: 5.0
+  max_deceleration: 0
+  high_freq_loop: false
+  debug: false
+
+sensor:
+  - platform: rowing_machine
+    spm:
+      name: Stroke Rate
+    div_ratio:
+      name: Drive Release Ratio
+
+button:
+  - platform: rowing_machine
+    reset:
+      name: Reset Session

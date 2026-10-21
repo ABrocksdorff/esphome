@@ -1,0 +1,63 @@
+rowing_machine:
+  id: rower_test
+  name: Rower
+  pin: 4
+  magnets: 6
+  internal_filter: 2ms
+  timeout: 5s
+  speed_magic: 1.7
+  power_magic: 2.8
+  max_deceleration: 0.99
+  high_freq_loop: true
+
+sensor:
+  - platform: rowing_machine
+    rowing_machine_id: rower_test
+    speed:
+      name: Speed
+    split:
+      name: Split
+    power:
+      name: Power
+    distance:
+      name: Distance
+    work:
+      name: Work
+    strokes:
+      name: Strokes
+    total_time:
+      name: Total Time
+    drag:
+      name: Drag
+    div_ratio:
+      name: Drive Release Ratio
+    spm:
+      name: Stroke Rate
+    drive_duration:
+      name: Drive Duration
+    release_duration:
+      name: Release Duration
+    drive_length:
+      name: Drive Length
+
+binary_sensor:
+  - platform: rowing_machine
+    rowing_machine_id: rower_test
+    drive:
+      name: Drive Phase
+    release:
+      name: Release Phase
+
+text_sensor:
+  - platform: rowing_machine
+    rowing_machine_id: rower_test
+    force_curve:
+      name: Force Curve
+    target:
+      name: Split Target
+
+button:
+  - platform: rowing_machine
+    rowing_machine_id: rower_test
+    reset:
+      name: Reset Session

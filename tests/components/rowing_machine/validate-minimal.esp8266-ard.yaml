@@ -1,0 +1,8 @@
+# Config-only test: the smallest accepted configuration. The hub alone, with an
+# auto-generated id, no sub-entities at all and the debug flag on, so the
+# optional sensor/text_sensor storage compiles out.
+rowing_machine:
+  name: Minimal Rower
+  pin: 4
+  magnets: 1
+  debug: true
