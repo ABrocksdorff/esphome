@@ -104,6 +104,7 @@ async def to_code(config: ConfigType) -> None:
         config[CONF_MAX_DECELERATION],
     )
     await cg.register_component(var, config)
-    await cg.add_pin(var.set_pin, config[CONF_PIN])
+    pin = await cg.gpio_pin_expression(config[CONF_PIN])
+    cg.add(var.set_pin(pin))
     cg.add(var.set_high_freq_loop(config[CONF_HIGH_FREQ_LOOP]))
     cg.add(var.set_verbose(config[CONF_DEBUG]))
