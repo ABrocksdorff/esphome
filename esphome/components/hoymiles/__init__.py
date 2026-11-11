@@ -1,5 +1,5 @@
 import esphome.codegen as cg
-from esphome.components import sensor, time
+from esphome.components import time
 import esphome.config_validation as cv
 from esphome.const import (
     CONF_CLK_PIN,
@@ -20,7 +20,7 @@ from esphome.pins import (
 )
 from esphome.types import ConfigType
 
-AUTO_LOAD = [sensor.DOMAIN]
+AUTO_LOAD = ["sensor"]
 DEPENDENCIES = ["time"]
 CODEOWNERS = ["@esphome/core"]
 DOMAIN = "hoymiles"
@@ -139,8 +139,10 @@ async def to_code(config: ConfigType) -> None:
                 config[CONF_CS_PIN][CONF_NUMBER],
             )
         )
-    await cg.add_pin(var.set_irq_pin, config.get(CONF_IRQ_PIN))
-    await cg.add_variable(var.set_time, config[CONF_TIME_ID])
+    if pin_config := config.get(CONF_IRQ_PIN):
+        cg.add(var.set_irq_pin(await cg.gpio_pin_expression(pin_config)))
+    clock = await cg.get_variable(config[CONF_TIME_ID])
+    cg.add(var.set_time(clock))
     await cg.register_component(var, config)
 
     if CORE.using_arduino:
