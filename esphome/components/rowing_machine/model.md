@@ -1,0 +1,363 @@
+# Rowing machine: machine setup and model
+
+Design note for the `rowing_machine` component. Not user documentation (that lives in
+`esphome/esphome.io`); drop it from the PR branch before opening the pull request.
+
+Everything marked `⬜` is unknown and must be filled in. Everything marked `✅` is already
+fixed by the code or by a default in `__init__.py`. `❓` means the code assumes something that
+has not been confirmed on the real machine.
+
+---
+
+## 1. Machine as built
+
+| # | Item | Value | How to measure |
+|---|------|-------|----------------|
+| H1 | Drive type: cord/chain + one-way clutch (freewheel)? | ⬜ | Look at the sprocket: does the wheel keep turning when the handle comes back? |
+| H2 | Paddle wheel: outer radius `r_o` (m) | ⬜ | Tape measure |
+| H3 | Paddle wheel: inner radius `r_i` (m) (hub, no blade) | ⬜ | Tape measure |
+| H4 | Number of blades `N_b` | ⬜ | Count |
+| H5 | Blade shape, area of one blade `A_b` (m²), radius of its centre `r_b` (m) | ⬜ | Trace and weigh off paper, or width × length |
+| H6 | Tank: inner radius `R_t` (m) | ⬜ | Tape measure |
+| H7 | Tank: water depth `h` (m), water volume `V` (m³) | ⬜ | Know the fill line; `V = π R_t² h` if the tank is cylindrical |
+| H8 | Baffles or any flow restriction in the tank? | ⬜ | Look. A baffle changes the model a lot (see §6) |
+| H9 | Sprocket / drive radius `r_s` (m) — where the cord force becomes torque | ⬜ | Measure the groove diameter the cord rides in |
+| H10 | Gear ratio wheel : sprocket (`1` = same shaft) | ⬜ | Count teeth, or turns |
+| H11 | Magnets on the wheel `magnets` | ✅ schema, 1–64 | already configured |
+| H12 | Sensor: reed switch / Hall, and the pulse polarity (low = magnet past?) | ❓ the code counts a pulse on a **long-enough low** level after a valid high | check the datasheet |
+| H13 | Rotating masses on the wheel shaft: wheel material, flywheel? | ⬜ | see D1 for a way to measure the whole shaft inertia without a CAD model |
+| H14 | Handle/cord mass, and does the cord stretch? | ⬜ | only needed for the force model in §9 |
+
+### Wheel travel per revolution
+
+`speed_magic` = metres of *boat* travel per wheel revolution. Default `✅` = `π × 0.55 m =
+1.727876 m/rev`, i.e. it assumes a 0.55 m wheel and one revolution of boat travel per wheel
+revolution.
+
+- ⬜ Actual wheel circumference: `C = 2π r_o` = ____ m.
+- ⬜ Does `speed_magic` mean the geometric circumference, or a fitted value that makes the
+  reported split match a real boat / a reference erg? (C2's `m/rev` is a fitted value.) → ____
+
+---
+
+## 2. Signal chain — what is actually measured
+
+```
+magnet past sensor → edge → firmware
+```
+
+The interrupt handler (`record_edge`) ignores an edge until the new level has held for
+`filter_us_` (default `✅` 2 ms, floor 1 ms). A pulse is complete on the falling edge, so:
+
+| firmware quantity | definition | units |
+|---|---|---|
+| `pulse_width_us` | time between two accepted **low** edges = one magnet gap | µs |
+| `raw_rpm` | `60 000 000 / (pulse_width_us × magnets)` | rev/min |
+| `total_pulses_` | count of accepted pulses, never reset | pulses |
+
+Consequences worth knowing:
+
+1. **Period, not frequency.** rpm is the *mean* over one magnet gap. With `magnets = 1` the
+   mean already covers the whole drive+recovery cycle; with more magnets a gap can lie wholly
+   inside the drive, so the code filters rpm (`EmaFilter`, `α = 0.6` per pulse) only when
+   `magnets > 1`.
+2. **Time attribution.** A gap spanning `[t₀, t₁]` is stamped at `t₁`, but its true instant is
+   `(t₀ + t₁)/2`. While rpm is rising (drive) the reading therefore lags by half a gap; for a
+   250 ms gap that is ~125 ms. For any drive-phase reconstruction shift the timestamps back by
+   half the gap.
+3. ⬜ Gap duration at a typical effort: `pulse_width_us` at your usual rpm, ____ ms. This is the
+   sampling interval for everything below, and it sets how many points you get per release.
+4. ⬜ Missed / extra pulse rate under bouncing or a slow magnet — check with `debug: true`.
+
+---
+
+## 3. Stroke phase model (as implemented)
+
+The component splits each stroke using the rpm trend at each pulse:
+
+- **drive ends / release starts** when `rpm` falls below the previous pulse's rpm **and** the
+  drive has lasted more than `500 ms`;
+- **release ends / drive starts** when rpm rises above the previous pulse's rpm **and** the
+  release has lasted more than `750 ms`;
+- a gap without pulses longer than `timeout` (default `✅` 5 s) ends the session;
+- stroke statistics: `drive_duration`, `release_duration`, `div_ratio = release/drive`,
+  `stroke_rate = 60000/(drive+release)` spm, `drive_length` in pulses.
+
+`⬜` Typical drive length (ms), release length (ms), stroke rate (spm): ____ / ____ / ____
+`⬜` Typical pulses per stroke, and rpm at catch, at finish of drive, at the next catch:
+____ / ____ / ____
+
+---
+
+## 4. Model as implemented today
+
+All numbers are from `rowing_machine.h` / `.cpp`. `rpm` = filtered rpm, `λ` = `drag_filter_`
+value (negative), `m` = `speed_magic_`, `k` = `power_magic_`.
+
+```
+(1)  λ  = ln(rpm_end / rpm_start) / Δt_ms                 [per ms]  ← whole release
+(2)  v   = (m / 60) · rpm · (−1000·λ)^(1/3)               [m/s]
+(3)  P   = k · v³                                          [W]
+(4)  drag sensor = −λ · 1 000 000                          [unitless]
+(5)  distance = ∫v dt,  work = ∫P dt  (trapezoid, Wh)
+```
+
+`rpm_start` is the filtered rpm at the end of the drive, `rpm_end` the filtered rpm at the end
+of the release, so (1) uses the **whole** release, endpoints only.
+
+Substituting (2) into (3), the speed stage cancels and the reported power is one monomial:
+
+```
+P = k · (m/60)³ · 1000 · (−λ) · rpm³
+```
+
+With the defaults (`k = 2.8`, `m = 1.727876`) that is
+
+```
+P[W] ≈ 6.688e-5 · (−λ) · rpm³        at λ = −3.0e-4 →  P ≈ 2.01e-5 · rpm³
+v[m/s] ≈ 0.028798 · rpm · (−1000λ)^(1/3)   → at λ = −3.0e-4,  v ≈ 0.01928 · rpm
+```
+
+| rpm | v (m/s) | split (s/500 m) | P (W) at λ = −3e-4 |
+|-----|---------|-----------------|---------------------|
+| 150 | 2.89 | 173 | 68 |
+| 200 | 3.86 | 130 | 161 |
+| 250 | 4.82 | 104 | 313 |
+| 300 | 5.78 | 87 | 542 |
+
+Smoothing on top of this: `speed` and `power` are passed through time-based EMAs with time
+constant `5000 ms` each (`TimedEmaFilter`), i.e. roughly 3–5 stroke cycles. `λ` itself is an
+EMA with `α = 0.3` per stroke (≈ 3–10 strokes of memory).
+
+`⬜` Sanity anchor: for a known effort, what does a reference erg say — split, watts, stroke
+rate? ____ / ____ / ____  (this is what `speed_magic` and `power_magic` must be tuned against)
+
+---
+
+## 5. Physical model of *this* machine
+
+The flywheel is a paddle wheel in a round water tank, so there are two rotating bodies, not
+one: the wheel, and the body of water in the tank that the paddles gradually set into motion.
+
+| symbol | meaning | SI units | value |
+|---|---|---|---|
+| `ω_p` | paddle wheel angular velocity | rad/s | measured (convert from rpm: `ω = 2π rpm/60`) |
+| `ω_w` | mean angular velocity of the water swirl | rad/s | ⬜ never measured — see §8 |
+| `I_p` | moment of inertia of wheel + shaft + magnets + sprocket | kg m² | ⬜ (D1) |
+| `I_w` | effective moment of inertia of the swirling water | kg m² | ⬜ (D2) |
+| `c` | coupling coefficient, quadratic in the **relative** speed | kg m² | ⬜ (D3) |
+| `b`, `n` | wall/viscous loss of the swirl, `τ_wall = b ω_w^n` | kg m² (n=2) / — | ⬜ (D4) |
+| `τ_d(t)` | drive torque from the rower's pull | N m | ⬜ (D5) |
+| `F(t)`, `v_cord` | cord force and cord speed, `τ_d = F r_s` | N, m/s | ⬜ (D5) |
+
+### 5.1 Equations of motion
+
+```
+I_p dω_p/dt = τ_d(t) − c (ω_p − ω_w) |ω_p − ω_w|            (drive: τ_d > 0, release: τ_d = 0)
+I_w dω_w/dt =        c (ω_p − ω_w) |ω_p − ω_w|  − b ω_w^n
+```
+
+The resisting torque depends on the speed of the blades **relative to the water**, not on the
+speed of the blades relative to the tank. At the start of a piece the water is at rest, so the
+blades bite hard. As the vortex builds, `ω_w → ω_p`, the relative speed collapses and the
+machine stops resisting — that is the momentum effect described in §1 of the discussion, and no
+single-body model can express it.
+
+First-order estimate of `c` from blade geometry (flat-plate drag, `C_D ≈ 1.1–2.0`, water
+`ρ = 1000 kg/m³`):
+
+```
+c ≈ ½ ρ C_D Σ_j A_j r_j³     → for N_b identical blades at radius r_b:  c ≈ ½ ρ C_D N_b A_b r_b³
+```
+
+Upper bound for `I_w` if the whole tank rotated as a solid body (`m_w = ρV`):
+
+```
+I_w ≤ ½ m_w R_t²
+```
+
+The real swirl is not a solid body, so `I_w,eff` is a fitted number, not the bound. Put both in
+so the fitted value can be compared with it.
+
+`⬜` `c` from geometry ≈ ____ kg m², `I_w` upper bound ≈ ____ kg m².
+
+### 5.2 Power accounting (what "power" could mean)
+
+```
+rower            P_row  = τ_d ω_p
+wheel kinetic    d/dt (½ I_p ω_p²) = τ_d ω_p − τ ω_p        with τ = c(ω_p−ω_w)²
+slip heat        P_slip = τ (ω_p − ω_w)     ← heat at the blades
+swirl kinetic    d/dt (½ I_w ω_w²) = τ ω_w − b ω_w^(n+1)
+wall heat        P_wall = b ω_w^(n+1)
+```
+
+Identity: `P_row = d/dt(½I_pω_p² + ½I_wω_w²) + P_slip + P_wall`.
+
+Over one whole stroke cycle, once the machine is in a steady state (both `ω_p` and `ω_w` return
+to the same value each stroke), the kinetic terms integrate to zero and
+
+```
+⟨P_row⟩ = ⟨P_slip⟩ + ⟨P_wall⟩
+```
+
+which is the figure an erg should report, because in a steady state all of it is heat and it is
+the only figure that is independent of the storage terms.
+
+`⬜` Is `P_wall` (the swirl grinding against the tank) negligible next to `P_slip`? For a baffled
+tank yes, for a smooth round tank probably not. Evidence: does the rpm of the wheel keep
+drifting up over a long steady piece? ____
+
+### 5.3 Closed forms for the release (the only phase with a clean solution)
+
+During the release `τ_d = 0`. If the swirl does not change appreciably during one release
+(release duration ≪ swirl time constant — check with the numbers from §3):
+
+```
+u = ω_p − ω_w      →     1/u(t) = 1/u₀ + (c/I_p) t
+```
+
+so **the reciprocal of the relative speed is a straight line in time**, with slope `c/I_p`.
+`ω_p(t)` approaches `ω_w` as a horizontal asymptote — the water carrying the paddle along.
+
+If instead the torque were linear in speed, `τ = c₁(ω_p − ω_w)`, the decay would be
+exponential and `ln ω_p` would be the straight line. The code currently assumes that second
+shape (see §6).
+
+Two unknowns per release (`c/I_p` and `ω_w`) need at least three samples; the code takes two.
+
+---
+
+## 6. Why the current formulas are biased
+
+**(a) Wrong decay shape.** `calc_log_rate` fits an exponential, which is the signature of
+`τ ∝ ω`. The power the code then computes, `P ∝ (−λ) rpm³`, is the signature of `τ ∝ ω²`. The
+two halves of the model disagree. With true quadratic drag the log-rate grows with the rowing
+effort even though the physical drag coefficient has not moved. Simulated, 2 s releases, one
+fixed `c/I_p`:
+
+| release | measured log-rate | reciprocal slope (the constant) |
+|---|---|---|
+| 100 → 86 rpm | 7.7e-5 | 8.33e-7 |
+| 150 → 120 rpm | 1.12e-4 | 8.33e-7 |
+| 250 → 177 rpm | 1.74e-4 | 8.33e-7 |
+| 350 → 221 rpm | 2.30e-4 | 8.33e-7 |
+
+Rowing harder nearly doubles `λ`: speed is inflated by `(2.06)^(1/3) ≈ +27 %`, power by
+`≈ +106 %`.
+
+**(b) Wrong body.** The endpoints bracket the whole release, and the end of the release is
+exactly the region where `ω_p → ω_w` and the decay flattens. That pushes the measured `λ`
+down, which drags the reported speed (`∝ λ^(1/3)`) and power (`∝ λ`) down with it.
+
+**(c) Drift inside a piece.** `ω_w` grows over minutes of steady rowing, so the drag sensor
+should trend down over a long piece. That is physics, not a fault. `⬜` Measure it: 10 min at a
+steady rate, log `drag` — start value ____ , end value ____ , shape (monotone / noisy /
+plateau) ____.
+
+**(d) The deceleration floor silently switches itself off.** `clamp_rpm_` floors rpm at
+`max_deceleration · rpm · exp(λ Δt)` — single body and exponential. The swirl makes the true
+decay flatter than that, so the floor sits above the real curve and never bites; the guard that
+is meant to catch a missed pulse stops working as the vortex builds.
+
+**(e) The curve stream's `N` field is not a force.** `curve_force_` is
+`(P_now − P_prev)/Δt_ms · 1000`, i.e. watts per second. A newton needs either `F = τ_d/r_s`
+(§9) or `F = P/v_cord`.
+
+**(f) Convex averaging.** The 5 s EMA is applied to `rpm³`, and averaging a cube is not the cube
+of the average, so a variable stroke rate reads high. The honest cycle-average power is already
+there: `Δwork / Δtotal_time` from the two integrators.
+
+---
+
+## 7. Parameter identification — experiments to run
+
+Each experiment names the symbol it identifies. Do them in this order; E1 and E2 give most of
+the model.
+
+**E1 — cold free decay (identifies `c/I_p`, `ω_w`).** With the water still, spin the wheel up by
+hand (pull the cord, then let it run) and record rpm per pulse against time for the whole coast.
+Plot `1/(rpm − rpm_swirl_guess)` against time. `⬜` slope = ____ → `c/I_p`. `⬜` the time at
+which rpm stops falling = `ω_w` (as rpm: ____).
+
+**E2 — swirl spin-up and decay (identifies `I_w`, `b`, `n`).** Row at a constant rate for 10 min,
+stop, and keep logging rpm per stroke. `⬜` rpm trend while rowing: ____. `⬜` rpm decay after
+stopping, and its time constant: ____. Swirl time constant `τ_w ≈ I_w ω_w / (b ω_w^n)`;
+`n = 1` gives an exponential tail, `n = 2` a `1/t` tail.
+
+**E3 — known-mass test (identifies `I_p`, and checks the clutch).** Hang a known mass `m_x` on
+the cord/handle, let it fall, and record the ramp of rpm: `a = m_x g r_s / (I_p + m_x r_s²)` so
+`I_p = m_x r_s² (g/a − 1)`. `⬜` mass ____ kg, `⬜` measured acceleration ____ rad/s²,
+`⬜` `I_p` ____ kg m².
+
+**E4 — relative-speed check (identifies how much the swirl matters).** Compare the release decay
+right after a stop (water still swirling fast) with the same rpm release at the start of a
+session (water still). `⬜` release decay from the same rpm, water still vs water moving:
+____ vs ____.
+
+**E5 — split calibration (fixes `speed_magic`).** Same effort on this machine and on a reference
+erg or a real boat. `⬜` reference split ____, this machine's split ____, at ____ spm.
+
+**E6 — power calibration (fixes `power_magic`).** `⬜` reference watts ____, this machine's watts
+____ at the same split and rate. Note both numbers at two different rates if you can — if the
+single `k` cannot fit both, the boat law needs the linear term (§9, option 3).
+
+---
+
+## 8. Instrumentation gaps that block the above
+
+The model cannot be identified with what the component emits today:
+
+1. **No release samples.** The curve stream only runs during the drive
+   (`handle_drive_phase_`); the release is the phase that carries `c` and `ω_w`. Needs a per-pulse
+   dump through the whole stroke: `{"ms":…, "rpm":…, "drive":0|1}`.
+2. **Filtered rpm only.** `avg_rpm` (EMA `α = 0.6` per pulse) is what the drag calculation uses;
+   for a decay fit the raw per-gap rpm is wanted.
+3. **Endpoints only.** Two samples per release, where a two-parameter fit needs three or more.
+4. **`ω_w` is invisible.** The cheapest proxy available is the rpm just before the drive starts
+   (the paddle has been coasting for the whole release), which underestimates the swirl.
+   `⬜` Is there any way to measure the water directly — a float, a second reed switch on a
+   loose paddle, a dye stripe on the tank wall? ____
+
+---
+
+## 9. Candidate model revisions
+
+Ranked by what they cost, not by ambition. Option 1 + 2 is the minimum that is self-consistent
+with §5.
+
+1. **Decay shape.** Replace the log-rate with the reciprocal-of-relative-speed slope, and the
+   matching extrapolation for the deceleration floor:
+   `rate = (1/(rpm_end−ω_swirl) − 1/(rpm_start−ω_swirl))/Δt`,
+   `rpm_after = rpm / (1 + rate·rpm·Δt)`. Costs one function pair, a retuned `DEFAULT_DRAG` and
+   `DRAG_SENSOR_SCALE`, and the four `CalcLogRate` tests. Fixes (a).
+2. **Measure window.** Take the rate from the **first ~400 ms of the release** instead of the
+   whole release, where the swirl has barely moved. Costs one constant and one rpm/time
+   snapshot. Fixes most of (b), and makes (1) much less sensitive to a bad `ω_swirl`.
+3. **Boat law.** `P = a v + b₂ v² + c₂ v³` instead of `k v³` — only if E6 cannot fit one `k` at
+   two stroke rates. Costs two more calibration constants; skip until E6 says otherwise.
+4. **Inertia path / real force curve.** With `I_p` from E3 and `c` from E1, the drive phase gives
+   the real handle force directly: `F(t) = (I_p dω_p/dt + c(ω_p−ω_w)²)/r_s`, and the honest
+   cycle power `⟨τ_d ω_p⟩`. Costs `I_p`, `r_s`, `ω_swirl` as new inputs and a drive-phase
+   sampler; this is the only route that makes the `N` field mean newtons.
+5. **Two-body state.** Track `ω_w` as a state and integrate `I_w dω_w/dt = …` in the loop. Needs
+   `I_w`, `b`, `n` identified (E2) — only worth it if E4 shows a large still-vs-moving gap and
+   there is no baffle.
+
+---
+
+## 10. Constants appendix (firmware units)
+
+| constant | value | units |
+|---|---|---|
+| `DEFAULT_SPEED_MAGIC` | 1.727876 | m per wheel revolution |
+| `DEFAULT_POWER_MAGIC` | 2.8 | W per (m/s)³ |
+| `DEFAULT_MAX_DECELERATION` | 0.995 | rope above the drag floor, 0 disables the clamp |
+| `DEFAULT_DRAG` (λ seed) | −3.0e-4 | ln(rpm) per ms |
+| `DRAG_SPEED_SCALE` | 1000 | inside `(−λ·1000)^(1/3)` |
+| `DRAG_SENSOR_SCALE` | 1e6 | drag sensor = `−λ·1e6` (boot reading 300 — not Concept2's drag factor) |
+| `CURVE_FORCE_SCALE` | 1000 | turns W/ms into W/s, reported as `"N"` |
+| `SPEED_SMOOTHING_MS` / `POWER_SMOOTHING_MS` | 5000 | EMA time constants |
+| `RPM_FILTER_ALPHA` / `DRAG_FILTER_ALPHA` / `DURATION_FILTER_ALPHA` | 0.6 / 0.3 / 0.3 | per pulse / per stroke / per stroke |
+| `MIN_DRIVE_DURATION_MS` / `MIN_RELEASE_DURATION_MS` | 500 / 750 | phase minimums |
+| `CURVE_MIN_INTERVAL_MS` | 100 | throttle on the mid-drive stream only |
+| schema ranges | speed 1–3, power 1–5, deceleration 0–1, magnets 1–64 | |
