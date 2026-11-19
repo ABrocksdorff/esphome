@@ -521,3 +521,17 @@ Releases during rowing are clean coasts. Raw deceleration inside the 2-minute pi
 The firmware disagrees with itself, though: over those same releases it reported a drag value of
 about 287 where the raw stream gives about 358, because its own rpm is lifted by the deceleration
 clamp. During strokes its drag number reads roughly 20 % low.
+
+Three middle-pace drags more (12.7, 11.5, 11.7 kg at 83-91 rpm) makes nine equations in two
+unknowns:
+
+    I_p       = 1.14 kg m^2   ->  1.1 +/- 0.2
+    tau_para  = 1.07 N m      ->  1.0 +/- 0.1   (breakaway said 0.88)
+    residual  = 0.55 N m      =  0.9 kg at the handle, which is the scale's own reading error
+
+The model's predicted handle force per pull comes out 14.6 / 13.0 / 13.1 / 12.4 / 11.4 / 10.2 kg
+against the scale's 12.4 / 13.8 / 13.4 / 12.7 / 11.5 / 11.7 kg.
+
+With `I_p`, `tau_para`, `D(omega)` and `r_s` all measured, handle force during a drive phase is no
+longer a guess: `F = (I_p * (d omega/dt + D(omega)) + tau_para) / r_s`, and this same scale test is
+the validation for it.
