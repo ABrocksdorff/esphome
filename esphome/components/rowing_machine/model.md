@@ -27,6 +27,7 @@ has not been confirmed on the real machine.
 | H12 | Sensor: reed switch / Hall, and the pulse polarity (low = magnet past?) | ❓ the code counts a pulse on a **long-enough low** level after a valid high | check the datasheet |
 | H13 | Rotating masses on the wheel shaft: wheel material, flywheel? | ⬜ | see D1 for a way to measure the whole shaft inertia without a CAD model |
 | H14 | Handle/cord mass, and does the cord stretch? | no | only needed for the force model in §9 |
+| H15 | Tank open or closed? | ✅ closed cylinder, rounded ends, no hand access; blade tip clearance ≈ 30 mm | the water cannot be stirred from outside, so any swirl test has to be driven by the wheel itself, and a blade can pile water up in front of it |
 
 ### Wheel travel per revolution
 
