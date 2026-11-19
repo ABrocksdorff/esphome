@@ -37,11 +37,13 @@ static constexpr uint32_t MIN_FILTER_US = MICROSECONDS_PER_MILLISECOND;
 static constexpr uint32_t MIN_TIMEOUT_US = MICROSECONDS_PER_MILLISECOND;
 static constexpr uint8_t MIN_MAGNETS = 1;
 static constexpr uint8_t MAX_MAGNETS = 64;  // the schema limit in __init__.py
-// The runtime magic setters clamp to the bounds cv.float_range validates in __init__.py.
+// The runtime setters clamp to the bounds cv.float_range validates in __init__.py.
 static constexpr float MIN_SPEED_MAGIC = 1.0f;
 static constexpr float MAX_SPEED_MAGIC = 3.0f;
 static constexpr float MIN_POWER_MAGIC = 1.0f;
 static constexpr float MAX_POWER_MAGIC = 5.0f;
+static constexpr float MIN_DECELERATION = 0.0f;
+static constexpr float MAX_DECELERATION = 1.0f;
 // A drive or a release must last this long before its rpm change ends the phase.
 static constexpr uint32_t MIN_DRIVE_DURATION_MS = 500;
 static constexpr uint32_t MIN_RELEASE_DURATION_MS = 750;
@@ -288,6 +290,10 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void set_power_magic(float power_magic) {
     this->power_magic_ = std::clamp(power_magic, MIN_POWER_MAGIC, MAX_POWER_MAGIC);
   }
+  /// Out-of-range values are clamped; 0 disables the deceleration clamp.
+  void set_max_deceleration(float max_deceleration) {
+    this->max_deceleration_ = std::clamp(max_deceleration, MIN_DECELERATION, MAX_DECELERATION);
+  }
 
   void set_drive_sensor(binary_sensor::BinarySensor *sensor) { this->drive_out_ = sensor; }
   void set_release_sensor(binary_sensor::BinarySensor *sensor) { this->release_out_ = sensor; }
@@ -364,7 +370,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   const uint8_t magnets_;
   float speed_magic_;
   float power_magic_;
-  const float max_deceleration_;  // 0 turns the deceleration clamp off
+  float max_deceleration_;  // 0 turns the deceleration clamp off
   const bool filter_rpm_;
   bool high_freq_loop_{false};
   bool verbose_{false};
