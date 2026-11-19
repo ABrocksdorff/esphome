@@ -453,6 +453,44 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
   EXPECT_GT(std::strtol(resumed.c_str() + force_pos, nullptr, 10), 0);
 }
 
+TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
+  RowingProbe rower;
+  text_sensor::TextSensor curve;
+  rower.set_curve_sensor(&curve);
+
+  // The release that opens the session ends a phase, so its marker is never throttled.
+  rower.feed_pulse(1000, 100000);
+  rower.run_loop(1000);
+  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0})");
+
+  // The first edge of the drive reports itself. The two that follow inside the 100 ms window
+  // would report {"p":2,"ms":50,..} and {"p":3,"ms":80,..} but never reach the text sensor.
+  rower.feed_pulse(1020, 100000);
+  rower.run_loop(1020);
+  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":1,"ms":20,"N":)"));
+  rower.feed_pulse(1050, 100000);
+  rower.run_loop(1050);
+  rower.feed_pulse(1080, 100000);
+  rower.run_loop(1080);
+  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":1,"ms":20,"N":)"));
+
+  // Past the window the next mid-drive sample arrives, carrying the edges it replaced.
+  rower.feed_pulse(1200, 100000);
+  rower.run_loop(1200);
+  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":4,"ms":200,"N":)"));
+
+  // A sample just before the drive ends ...
+  rower.feed_pulse(1550, 100000);
+  rower.run_loop(1550);
+  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":5,"ms":550,"N":)"));
+
+  // ... and the sample that ends the drive 50 ms later, still inside the window. It closes a
+  // phase, so it is delivered unthrottled and reports the whole drive.
+  rower.feed_pulse(1600, 107000);
+  rower.run_loop(1600);
+  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0})");
+}
+
 TEST(RowingPhase, DragIsOnlyTakenFromAReleaseThatKeptSlowingDown) {
   RowingProbe rower;
   sensor::Sensor drag;

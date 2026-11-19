@@ -66,6 +66,11 @@ static constexpr float DURATION_FILTER_ALPHA = 0.3f;
 // follows it swing the flywheel, so the reading is smoothed over about one stroke cycle.
 static constexpr uint32_t SPEED_SMOOTHING_MS = 5000;
 static constexpr uint32_t POWER_SMOOTHING_MS = 5000;
+// Caps the mid-drive force curve stream at about 10 Hz; each sample is a blocking text_sensor
+// send to the native API. The drive and release phase samples are deliberately not throttled:
+// they carry the stroke shape.
+// ponytail: fixed rate, a config knob only if someone needs a different one
+static constexpr uint32_t CURVE_MIN_INTERVAL_MS = 100;
 // Worst case for the curve JSON is 48 characters (all fields at their extreme), plus the NUL.
 static constexpr size_t CURVE_JSON_MAX_LEN = 49;
 // Worst case for the target JSON is 32 characters, so two bytes are spare.
@@ -375,6 +380,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   bool high_freq_loop_{false};
   bool verbose_{false};
   bool curve_enabled_{false};
+  uint32_t last_curve_ms_{0};
 
   HighFrequencyLoopRequester high_freq_;
 

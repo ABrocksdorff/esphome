@@ -176,7 +176,12 @@ void RowingMachine::handle_drive_phase_() {
     this->publish_all_();
     this->set_release_phase_(true);
   } else if (this->curve_enabled_) {
-    this->publish_curve_(this->total_pulses_at_edge_ - this->drive_in_pulses_, duration_ms, this->curve_force_());
+    // The flood: one sample per flywheel edge. Unsigned subtraction, so a wrap of the loop
+    // clock does not stall the stream.
+    if (this->tick_ms_ - this->last_curve_ms_ >= CURVE_MIN_INTERVAL_MS) {
+      this->last_curve_ms_ = this->tick_ms_;
+      this->publish_curve_(this->total_pulses_at_edge_ - this->drive_in_pulses_, duration_ms, this->curve_force_());
+    }
   }
 }
 
