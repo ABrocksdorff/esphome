@@ -112,10 +112,23 @@ void RowingMachine::handle_running_() {
                             true);
   }
 
-  if (this->is_drive_phase_) {
+  const bool driving = this->is_drive_phase_;
+  if (driving) {
     this->handle_drive_phase_();
   } else {
     this->handle_release_phase_();
+  }
+
+  // The stream: one sample per accepted pulse, in whichever phase it falls. Unsigned subtraction,
+  // so a wrap of the loop clock does not stall it. A pulse that flipped the phase has already sent
+  // its boundary marker, which carries the same rpm and gap.
+  if (this->is_drive_phase_ == driving && this->curve_enabled_ &&
+      this->tick_ms_ - this->last_curve_ms_ >= CURVE_MIN_INTERVAL_MS) {
+    this->last_curve_ms_ = this->tick_ms_;
+    const uint32_t phase_in_ms = driving ? this->drive_in_ms_ : this->release_in_ms_;
+    const uint32_t phase_in_pulses = driving ? this->drive_in_pulses_ : this->release_in_pulses_;
+    this->publish_curve_(this->total_pulses_at_edge_ - phase_in_pulses, this->edge_ms_ - phase_in_ms,
+                         this->curve_force_());
   }
 }
 
@@ -162,6 +175,7 @@ void RowingMachine::handle_drive_phase_() {
   if (this->avg_rpm_ < this->last_avg_rpm_ && duration_ms > MIN_DRIVE_DURATION_MS) {
     this->release_in_rpm_ = this->avg_rpm_;
     this->release_in_ms_ = this->edge_ms_;
+    this->release_in_pulses_ = this->total_pulses_at_edge_;
     this->drive_length_filter_.apply(static_cast<float>(duration_ms));
     const uint32_t drive_pulses = this->total_pulses_at_edge_ - this->drive_in_pulses_;
     if (this->curve_enabled_) {
@@ -175,13 +189,6 @@ void RowingMachine::handle_drive_phase_() {
 #endif
     this->publish_all_();
     this->set_release_phase_(true);
-  } else if (this->curve_enabled_) {
-    // The flood: one sample per flywheel edge. Unsigned subtraction, so a wrap of the loop
-    // clock does not stall the stream.
-    if (this->tick_ms_ - this->last_curve_ms_ >= CURVE_MIN_INTERVAL_MS) {
-      this->last_curve_ms_ = this->tick_ms_;
-      this->publish_curve_(this->total_pulses_at_edge_ - this->drive_in_pulses_, duration_ms, this->curve_force_());
-    }
   }
 }
 
@@ -372,7 +379,8 @@ void RowingMachine::publish_curve_(uint32_t pulses, uint32_t duration_ms, int32_
     return;
   }
   char buf[CURVE_JSON_MAX_LEN];
-  const size_t len = format_curve_json(buf, sizeof(buf), pulses, duration_ms, force);
+  const size_t len = format_curve_json(buf, sizeof(buf), pulses, duration_ms, force, this->raw_rpm_,
+                                       this->edge_delta_t_ms_, this->is_drive_phase_);
   if (len > 0) {
     this->curve_out_->publish_state(buf, len);
   }
@@ -440,6 +448,7 @@ void RowingMachine::reset() {
     this->drive_in_ms_ = this->edge_ms_;
     this->drive_in_pulses_ = this->total_pulses_at_edge_;
     this->release_in_ms_ = this->edge_ms_;
+    this->release_in_pulses_ = this->total_pulses_at_edge_;
     this->release_in_rpm_ = this->avg_rpm_;
     this->has_valid_stroke_ = false;
     this->publish_state(true);

@@ -66,13 +66,16 @@ static constexpr float DURATION_FILTER_ALPHA = 0.3f;
 // follows it swing the flywheel, so the reading is smoothed over about one stroke cycle.
 static constexpr uint32_t SPEED_SMOOTHING_MS = 5000;
 static constexpr uint32_t POWER_SMOOTHING_MS = 5000;
-// Caps the mid-drive force curve stream at about 10 Hz; each sample is a blocking text_sensor
-// send to the native API. The drive and release phase samples are deliberately not throttled:
-// they carry the stroke shape.
+// Caps the flywheel pulse stream at about 10 Hz; each sample is a blocking text_sensor send to
+// the native API. The phase boundary samples are deliberately not throttled: they carry the
+// stroke shape.
 // ponytail: fixed rate, a config knob only if someone needs a different one
 static constexpr uint32_t CURVE_MIN_INTERVAL_MS = 100;
-// Worst case for the curve JSON is 48 characters (all fields at their extreme), plus the NUL.
-static constexpr size_t CURVE_JSON_MAX_LEN = 49;
+// Worst case for one stream sample is 89 characters: 40 of braces, commas and key names, plus
+// p, ms and gap at their ten digit uint32 extremes, N at its eleven character int32 extreme,
+// rpm at one decimal (seven characters, because the pulse filter floors a gap at 1 ms and
+// 60 000 000 / 1000 is under 60 000 rpm), and the drive flag at one. Plus the NUL.
+static constexpr size_t CURVE_JSON_MAX_LEN = 90;
 // Worst case for the target JSON is 32 characters, so two bytes are spare.
 static constexpr size_t TARGET_JSON_MAX_LEN = 34;
 
@@ -225,11 +228,17 @@ inline float calc_strokes_per_minute(float drive_ms, float release_ms) {
   return static_cast<float>(MILLISECONDS_PER_MINUTE) / cycle_ms;
 }
 
-/// One sample of the drive force curve, as `{"p":..,"ms":..,"N":..}`.
+/// One sample of the flywheel stream, as
+/// `{"p":..,"ms":..,"N":..,"rpm":..,"gap":..,"drive":0|1}`. `p` and `ms` count the pulses and
+/// milliseconds since the phase `drive` names opened, `gap` is the milliseconds since the
+/// previous accepted pulse and `rpm` the rate over that gap before any filtering.
 /// Returns the number of characters written, or 0 if the buffer was too small.
-inline size_t format_curve_json(char *buf, size_t size, uint32_t pulses, uint32_t duration_ms, int32_t force) {
-  const int written =
-      snprintf(buf, size, R"({"p":%)" PRIu32 R"(,"ms":%)" PRIu32 R"(,"N":%)" PRId32 R"(})", pulses, duration_ms, force);
+inline size_t format_curve_json(char *buf, size_t size, uint32_t pulses, uint32_t duration_ms, int32_t force, float rpm,
+                                uint32_t gap_ms, bool drive) {
+  const int written = snprintf(buf, size,
+                               R"({"p":%)" PRIu32 R"(,"ms":%)" PRIu32 R"(,"N":%)" PRId32 R"(,"rpm":%.1f,"gap":%)" PRIu32
+                               R"(,"drive":%d})",
+                               pulses, duration_ms, force, rpm, gap_ms, drive ? 1 : 0);
   if (written < 0 || static_cast<size_t>(written) >= size) {
     return 0;
   }
@@ -438,6 +447,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   uint32_t drive_in_ms_{0};
   uint32_t drive_in_pulses_{0};
   uint32_t release_in_ms_{0};
+  uint32_t release_in_pulses_{0};
   float release_in_rpm_{0.0f};
 
   // outputs

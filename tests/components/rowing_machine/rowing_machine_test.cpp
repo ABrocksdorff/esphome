@@ -158,20 +158,26 @@ TEST(TrapezoidIntegrator, ResetClearsTheAccumulator) {
 
 TEST(FormatCurveJson, WritesTheDocumentedFields) {
   char buf[CURVE_JSON_MAX_LEN];
-  const size_t len = format_curve_json(buf, sizeof(buf), 12, 850, 250);
-  EXPECT_EQ(len, 25u);
-  EXPECT_EQ(std::string(buf, len), R"({"p":12,"ms":850,"N":250})");
+  const size_t len = format_curve_json(buf, sizeof(buf), 12, 850, 250, 95.2f, 400, false);
+  EXPECT_EQ(len, 56u);
+  EXPECT_EQ(std::string(buf, len), R"({"p":12,"ms":850,"N":250,"rpm":95.2,"gap":400,"drive":0})");
 }
 
 TEST(FormatCurveJson, NegativeForceIsKept) {
   char buf[CURVE_JSON_MAX_LEN];
-  format_curve_json(buf, sizeof(buf), 0, 0, -7);
-  EXPECT_EQ(std::string(buf), R"({"p":0,"ms":0,"N":-7})");
+  format_curve_json(buf, sizeof(buf), 0, 0, -7, 600.0f, 0, true);
+  EXPECT_EQ(std::string(buf), R"({"p":0,"ms":0,"N":-7,"rpm":600.0,"gap":0,"drive":1})");
+}
+
+TEST(FormatCurveJson, WorstCaseFillsTheBufferExactly) {
+  char buf[CURVE_JSON_MAX_LEN];
+  const size_t len = format_curve_json(buf, sizeof(buf), UINT32_MAX, UINT32_MAX, INT32_MIN, 59999.9f, UINT32_MAX, true);
+  EXPECT_EQ(len, CURVE_JSON_MAX_LEN - 1);
 }
 
 TEST(FormatCurveJson, TooSmallBufferYieldsNothing) {
   char buf[8];
-  EXPECT_EQ(format_curve_json(buf, sizeof(buf), 12, 850, 250), 0u);
+  EXPECT_EQ(format_curve_json(buf, sizeof(buf), 12, 850, 250, 95.2f, 400, false), 0u);
 }
 
 TEST(FormatTargetJson, WritesThePassedSplit) {
@@ -247,6 +253,16 @@ TEST(TimedEmaFilter, ResetLeavesNoAverage) {
 }
 
 // --- stroke phase machine ---
+
+/// The value of one key of a stream sample, as text; empty when the key is not there.
+static std::string stream_value(const std::string &sample, const std::string &key) {
+  const size_t found = sample.find(key);
+  if (found == std::string::npos) {
+    return {};
+  }
+  const size_t start = found + key.size();
+  return sample.substr(start, sample.find_first_of(",}", start) - start);
+}
 
 static constexpr uint32_t TEST_FILTER_US = 2000;
 static constexpr uint32_t TEST_TIMEOUT_US = 5000000;
@@ -435,13 +451,13 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
   // The release that opens the session starts the drive, and that is the first sample.
   rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0})");
+  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0,"rpm":600.0,"gap":1000,"drive":1})");
 
   // The drive ends: the sample carries its pulses and its length, with the force left at
   // zero because the pull is over.
   rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
-  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0})");
+  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0,"rpm":560.7,"gap":1600,"drive":1})");
 
   // The release ends: first the marker that opens the new drive, then the first sample of
   // that drive, whose force is positive because the pull is speeding the flywheel up.
@@ -461,7 +477,7 @@ TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
   // The release that opens the session ends a phase, so its marker is never throttled.
   rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0})");
+  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0,"rpm":600.0,"gap":1000,"drive":1})");
 
   // The first edge of the drive reports itself. The two that follow inside the 100 ms window
   // would report {"p":2,"ms":50,..} and {"p":3,"ms":80,..} but never reach the text sensor.
@@ -488,7 +504,84 @@ TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
   // phase, so it is delivered unthrottled and reports the whole drive.
   rower.feed_pulse(1600, 107000);
   rower.run_loop(1600);
-  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0})");
+  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0,"rpm":560.7,"gap":50,"drive":1})");
+}
+
+TEST(RowingPhase, ReleasePulsesAreStreamedToo) {
+  RowingProbe rower;
+  text_sensor::TextSensor curve;
+  rower.set_curve_sensor(&curve);
+
+  // A drive and the release that follows it, both closed by a phase transition.
+  rower.feed_pulse(1000, 100000);
+  rower.run_loop(1000);
+  rower.feed_pulse(2600, 107000);
+  rower.run_loop(2600);
+  EXPECT_EQ(stream_value(curve.get_state(), R"("drive":)"), "1");
+
+  // A release pulse that changes nothing: it is streamed anyway, and says which phase it
+  // falls in. One pulse and 400 ms since the release opened.
+  rower.feed_pulse(3000, 110000);
+  rower.run_loop(3000);
+  EXPECT_EQ(stream_value(curve.get_state(), R"("drive":)"), "0");
+  EXPECT_EQ(stream_value(curve.get_state(), R"("p":)"), "1");
+  EXPECT_EQ(stream_value(curve.get_state(), R"("ms":)"), "400");
+  EXPECT_EQ(stream_value(curve.get_state(), R"("gap":)"), "400");
+  EXPECT_EQ(stream_value(curve.get_state(), R"("rpm":)"), "545.5");
+}
+
+TEST(RowingPhase, AFreeCoastStreamsEveryPulseWithoutATransition) {
+  // A wheel spun up by hand and left to slow down: every gap is longer than the one before, so the
+  // rpm only ever falls and the phase machine never finds the rise that would open a drive. The
+  // deceleration clamp is off so the filtered reading falls along with the raw one.
+  RowingProbe rower(1, TEST_FILTER_US, TEST_TIMEOUT_US, 0.0f);
+  text_sensor::TextSensor curve;
+  binary_sensor::BinarySensor drive, release;
+  rower.set_curve_sensor(&curve);
+  rower.set_drive_sensor(&drive);
+  rower.set_release_sensor(&release);
+
+  // Each pulse is stamped a width after the one before it, so rpm and gap agree: 60 000 / gap.
+  uint32_t now_ms = 0;
+  for (const uint32_t width_us : {200000u, 220000u, 250000u, 300000u, 380000u}) {
+    now_ms += width_us / MICROSECONDS_PER_MILLISECOND;
+    rower.feed_pulse(now_ms, width_us);
+    rower.run_loop(now_ms);
+    // Every accepted pulse reports, and counts the whole coast since the phase it is in opened.
+    EXPECT_EQ(stream_value(curve.get_state(), R"("p":)"), std::to_string(rower.pulse_count()));
+    EXPECT_EQ(stream_value(curve.get_state(), R"("drive":)"), "0");
+  }
+
+  EXPECT_FALSE(drive.has_state());
+  EXPECT_FALSE(release.has_state());
+  EXPECT_EQ(rower.stroke_count(), 0u);
+  EXPECT_EQ(stream_value(curve.get_state(), R"("gap":)"), "380");
+  EXPECT_EQ(stream_value(curve.get_state(), R"("rpm":)"), "157.9");
+
+  // The coast ends when the silence is longer than the timeout, and the pass that notices it is
+  // not a pulse: it streams nothing.
+  rower.run_loop(6400);
+  EXPECT_FALSE(rower.running());
+  EXPECT_EQ(stream_value(curve.get_state(), R"("p":)"), "5");
+  EXPECT_EQ(stream_value(curve.get_state(), R"("gap":)"), "380");
+  EXPECT_EQ(stream_value(curve.get_state(), R"("rpm":)"), "157.9");
+}
+
+TEST(RowingPhase, TheStreamCarriesTheRawRateOfTheGap) {
+  // Six magnets share one revolution out, so a 105 ms gap is a sixth of a turn: 95.2 rpm. The live
+  // readings work from the EMA of that, which is 97.1 here; a decay fit wants the gap's own rate.
+  RowingProbe rower(6);
+  text_sensor::TextSensor curve;
+  rower.set_curve_sensor(&curve);
+
+  rower.feed_pulse(1000, 100000);  // 100 rpm, opens the session and the drive
+  rower.run_loop(1000);
+  rower.feed_pulse(1150, 105000);
+  rower.run_loop(1150);
+
+  EXPECT_EQ(stream_value(curve.get_state(), R"("rpm":)"), "95.2");
+  EXPECT_EQ(stream_value(curve.get_state(), R"("gap":)"), "150");
+  EXPECT_NEAR(rower.flywheel_rpm(), 0.6f * 95.238f + 0.4f * 100.0f, 0.05f);
 }
 
 TEST(RowingPhase, DragIsOnlyTakenFromAReleaseThatKeptSlowingDown) {
