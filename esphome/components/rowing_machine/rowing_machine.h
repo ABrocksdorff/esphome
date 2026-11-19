@@ -273,6 +273,8 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void set_pin(InternalGPIOPin *pin) { this->pin_ = pin; }
   void set_verbose(bool verbose) { this->verbose_ = verbose; }
   void set_high_freq_loop(bool high_freq_loop) { this->high_freq_loop_ = high_freq_loop; }
+  /// Turning the curve stream on does nothing until a curve output is registered.
+  void set_force_curve(bool force_curve) { this->curve_enabled_ = force_curve; }
 
   void set_drive_sensor(binary_sensor::BinarySensor *sensor) { this->drive_out_ = sensor; }
   void set_release_sensor(binary_sensor::BinarySensor *sensor) { this->release_out_ = sensor; }
