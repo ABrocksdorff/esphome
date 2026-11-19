@@ -1,0 +1,458 @@
+substitutions:
+  device_name: rudergeraet
+  friendly_name: Rudergerät
+  device_description: TOPIOM Rudergerät Monitor
+
+  # Project info
+  project_name: "rower.topiom"
+  project_version: "2.1"
+
+esphome:
+  name: "${device_name}"
+  friendly_name: "${friendly_name}"
+  comment: "${device_description}"
+  project:
+    name: "${project_name}"
+    version: "${project_version}"
+
+esp8266:
+  board: d1_mini
+
+external_components:
+  - source:
+      type: local
+      path: /opt/esphome/components/
+    components: [rowing_machine]
+
+globals:
+  - id: value_to_show
+    type: int
+    restore_value: no
+    initial_value: "0"
+
+  - id: last_heartbeat_ms
+    type: long
+    restore_value: no
+    initial_value: "0"
+
+  - id: heartbeat
+    type: float
+    restore_value: no
+    initial_value: "0"
+
+wifi:
+  output_power: 8.5
+  fast_connect: true
+  ssid: !secret tango_ssid
+  password: !secret tango_password
+  
+mqtt:
+  broker: mqtt.pinzel.lan
+  discovery: false
+  keepalive: 120s
+
+logger:
+  baud_rate: 0
+  level: INFO
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    password: !secret tango_ota_password
+
+sensor:
+  - platform: mqtt_subscribe
+    id: mqtt_heartbeat
+    topic: puls/sensor/pulse/state
+    on_value:
+      lambda: |-
+        id(last_heartbeat_ms)=millis();
+        id(heartbeat)=x;
+
+  - platform: mqtt_subscribe
+    id: mqtt_debug
+    topic: ${device_name}/set/debug
+    on_value:
+      lambda: |-
+        if(x>0.0){
+          id(my_rower).set_verbose(true);
+        }else{
+          id(my_rower).set_verbose(false);
+        }
+
+  - platform: mqtt_subscribe
+    id: mqtt_force
+    topic: ${device_name}/set/force_curve
+    on_value:
+      lambda: |-
+        if(x>0.0){
+          id(my_rower).set_force_curve(true);
+        }else{
+          id(my_rower).set_force_curve(false);
+        }
+
+  - platform: mqtt_subscribe
+    id: mqtt_high_freq
+    topic: ${device_name}/set/high_freq
+    on_value:
+      lambda: |-
+        if(x>0.0){
+          id(my_rower).set_high_freq_loop(true);
+        }else{
+          id(my_rower).set_high_freq_loop(false);
+        }
+
+  - platform: mqtt_subscribe
+    id: mqtt_power_magic
+    topic: ${device_name}/set/power_magic
+    on_value:
+      lambda: |-
+        id(my_rower).set_power_magic(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_speed_magic
+    topic: ${device_name}/set/speed_magic
+    on_value:
+      lambda: |-
+        id(my_rower).set_speed_magic(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_deceleration_magic
+    topic: ${device_name}/set/max_deceleration
+    on_value:
+      lambda: |-
+        id(my_rower).set_max_deceleration(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_led1
+    topic: ${device_name}/set/led1
+    on_value:
+      lambda: |-
+        auto call = id(light_led1).turn_on();
+        call.set_brightness(x);
+        call.set_publish(false);
+        call.set_save(false);
+        call.perform();
+
+  - platform: mqtt_subscribe
+    id: mqtt_led2
+    topic: ${device_name}/set/led2
+    on_value:
+      lambda: |-
+        auto call = id(light_led2).turn_on();
+        call.set_brightness(x);
+        call.set_publish(false);
+        call.set_save(false);
+        call.perform();
+
+  - platform: mqtt_subscribe
+    id: mqtt_led3
+    topic: ${device_name}/set/led3
+    on_value:
+      lambda: |-
+        auto call = id(light_led3).turn_on();
+        call.set_brightness(x);
+        call.set_publish(false);
+        call.set_save(false);
+        call.perform();
+
+  - platform: mqtt_subscribe
+    id: mqtt_led4
+    topic: ${device_name}/set/led4
+    on_value:
+      lambda: |-
+        auto call = id(light_led4).turn_on();
+        call.set_brightness(x);
+        call.set_publish(false);
+        call.set_save(false);
+        call.perform();
+
+  - platform: rowing_machine
+    speed:
+      name: "Geschwindigkeit"
+      id: speed_out
+      unit_of_measurement: "m/s"
+      accuracy_decimals: 1
+
+    split:
+        name: "500m"
+        id: split_out
+        unit_of_measurement: "s"
+
+    drag:
+        name: "Drag"
+        id: drag_out
+        accuracy_decimals: 1
+
+    work:
+        name: "Arbeit"
+        id: work_out
+        unit_of_measurement: "Wh"
+        accuracy_decimals: 1
+
+    strokes:
+        name: "Schlaege"
+        id: total_strokes_out
+        accuracy_decimals: 0
+
+    total_time:
+        name: "Zeit"
+        id: total_time_out
+        accuracy_decimals: 0
+        unit_of_measurement: s
+
+    release_duration:
+        name: "Release"
+        id: release_out
+        accuracy_decimals: 0
+        unit_of_measurement: ms
+
+    drive_duration:
+        name: "Drive"
+        id: drive_out
+        accuracy_decimals: 0
+        unit_of_measurement: ms
+    
+    drive_length:
+      name: "DriveLength"
+      id: drive_length_out
+      accuracy_decimals: 0
+
+    stroke_rate:
+      name: "Schlagzahl"
+      id: strokes_out
+      accuracy_decimals: 1
+      unit_of_measurement: spm
+
+    power:
+      name: "Leistung"
+      id: power_out
+      unit_of_measurement: "W"
+      accuracy_decimals: 1
+
+    distance:
+      name: "Strecke"
+      id: distance_out
+      unit_of_measurement: "m"
+      accuracy_decimals: 0
+
+    div_ratio:
+      name: "Ratio"
+      id: ratio_out
+      accuracy_decimals: 3
+        
+output:
+  - platform: gpio
+    id: output_led_blue
+    pin:
+      number: D4
+      inverted: True
+
+  - platform: esp8266_pwm
+    id: output_led1
+    pin: D6
+
+  - platform: esp8266_pwm
+    id: output_led2
+    pin: D7
+
+  - platform: esp8266_pwm
+    id: output_led3
+    pin: D8
+
+  - platform: esp8266_pwm
+    id: output_led4
+    pin: TX
+
+light:
+  - platform: monochromatic
+    output: output_led1
+    id: light_led1
+    default_transition_length: 500ms
+  - platform: monochromatic
+    output: output_led2
+    id: light_led2
+    default_transition_length: 500ms
+  - platform: monochromatic
+    output: output_led3
+    id: light_led3
+    default_transition_length: 500ms
+  - platform: monochromatic
+    output: output_led4
+    id: light_led4
+    default_transition_length: 500ms
+
+binary_sensor:
+  - platform: gpio
+    id: "button_reset"
+    pin:
+      number: GPIO0
+      inverted: true
+    on_press:
+      then:
+        - output.turn_on: output_led_blue
+        - lambda: |-
+            id(my_rower).reset();
+        - delay: 1s
+        - output.turn_off: output_led_blue
+  
+  - platform: rowing_machine
+    release:
+      name: release
+      on_press:
+        then:
+          - component.update: my_display
+
+    drive:
+      name: drive
+      on_press:
+        then:
+          - output.turn_on: output_led_blue
+
+      on_release:
+        then:
+          - output.turn_off: output_led_blue
+
+text_sensor:
+  - platform: rowing_machine
+    force_curve:
+        name: Force
+
+    target:
+        name: Target
+          
+i2c:
+  sda: D1
+  scl: D2
+
+interval:
+  - interval: 1s
+    then:
+      lambda: |-
+        if(millis()-id(last_heartbeat_ms)>60000){
+         id(heartbeat)=0.0;
+        }
+        if(id(value_to_show)==99){
+          id(my_display).update();
+        }
+
+time:
+  - platform: sntp
+    id: sntp_time
+    servers: ntp.pinzel.lan
+    timezone: Europe/Berlin
+
+font:
+  - file: "RobotoMono-Bold.ttf"
+    id: font_big
+    size: 40
+
+  - file: "RobotoMono-Bold.ttf"
+    id: font_small
+    size: 20
+
+display:
+  - platform: ssd1306_i2c
+    update_interval: never
+    model: "SSD1306 128x64"
+    #reset_pin: D0
+    address: 0x3C
+    id: my_display
+    flip_y: false
+    flip_x: false
+    lambda: |-
+      static int state;
+      static int hr;
+      static int min;
+      static int sec;
+      static auto time = id(sntp_time).now();
+      switch(id(value_to_show)) {
+            case 0:
+              //distance
+              it.printf(0, -6, id(font_big), "%u", (int)(id(distance_out).state));
+              it.printf(0, 39, id(font_small), "Meter");
+              id(value_to_show)++;
+              break;
+            case 1:
+              //watt
+              it.printf(0, -6, id(font_big), "%u", (int)id(power_out).state);
+              it.printf(0, 39, id(font_small), "Watt");
+              id(value_to_show)++;
+              break;
+            case 2:
+              //gesamtzeit
+              state=id(total_time_out).state;
+              hr=(int)(state/3600);
+              min=((int)(state/60))%60;
+              sec=(int)(state%60);
+              if(hr>0){
+                it.printf(0, -6, id(font_big), "%u:%02u", hr,min);
+                it.printf(0, 39, id(font_small), "Stunden");
+              }else{
+                it.printf(0, -6, id(font_big), "%u:%02u", min,sec);
+                it.printf(0, 39, id(font_small), "Minuten");
+              }
+              id(value_to_show)++;
+              break;
+            case 3:
+              //SPM
+              it.printf(0, -6, id(font_big), "%u",(int)id(strokes_out).state);
+              it.printf(0, 39, id(font_small), "SPM");
+              id(value_to_show)++;
+              break;
+            case 4:
+              //500m
+              state=id(split_out).state;
+              min=((int)(state/60))%60;
+              sec=(int)(state%60);
+              it.printf(0, -6, id(font_big), "%u:%02u", min,sec);
+              it.printf(0, 39, id(font_small), "500m");
+              if(id(heartbeat)>0.0){
+                id(value_to_show)++;
+              }else{
+                id(value_to_show) = 0;
+              }
+              break;
+            case 5:
+              //puls
+              it.printf(0, -6, id(font_big), "%u",(int)id(heartbeat));
+              it.printf(0, 39, id(font_small), "Puls");
+              id(value_to_show) = 0;
+              break;
+            case 99:
+              time = id(sntp_time).now();
+              it.strftime(0, -6, id(font_big), "%H:%M", time);
+              it.printf(0, 39, id(font_small), "Uhrzeit");
+              break;
+            default:
+              //loop around
+              id(value_to_show) = 0;
+          }
+
+rowing_machine:
+  id: my_rower
+  name: rower
+  internal_filter: 2ms
+  timeout: 5s
+  pin:
+    number: D5
+    inverted: true
+    mode:
+      input: true
+      pullup: true
+
+  magnets: 4
+
+  #rowing start -> cycle stats
+  on_press:
+    then:
+      - lambda: |-
+          id(value_to_show)=0;
+
+  #rowing stop -> display time
+  on_release:
+    then:
+      - lambda: |-
+          id(value_to_show)=99;
