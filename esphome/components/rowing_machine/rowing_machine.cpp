@@ -46,6 +46,7 @@ void RowingMachine::loop() {
   }
 
   this->edge_ms_ = low_edge_ms;
+  this->edge_microseconds_ = low_edge_us;
   this->edge_pulse_width_us_ = this->pulse_width_us_;
   this->edge_delta_t_ms_ = this->edge_ms_ - this->last_edge_ms_;
   this->tick_delta_t_ms_ = now - this->last_tick_ms_;
@@ -63,6 +64,10 @@ void RowingMachine::loop() {
   this->clamp_rpm_();
   this->avg_rpm_ = this->filter_rpm_ ? this->rpm_filter_.apply(this->clamped_rpm_) : this->clamped_rpm_;
 
+  // Every accepted pulse joins the force window, release pulses included: at the catch the
+  // reference the force needs is the quiet tail before the drive.
+  this->remember_rpm_(low_edge_us, this->raw_rpm_);
+
   this->handle_running_();
   this->publish_target_();
 
@@ -70,7 +75,6 @@ void RowingMachine::loop() {
   this->last_tick_ms_ = now;
   this->last_avg_rpm_ = this->avg_rpm_;
   this->last_clamped_rpm_ = this->clamped_rpm_;
-  this->last_raw_rpm_ = this->raw_rpm_;
   this->last_power_raw_ = this->power_raw_;
   this->last_total_pulses_ = this->total_pulses_at_edge_;
 }
@@ -158,9 +162,10 @@ void RowingMachine::handle_stopped_() {
   this->power_filter_.reset();
   this->handle_force_ = 0.0f;
   this->handle_force_peak_ = 0.0f;
+  this->rpm_window_count_ = 0;
+  this->rpm_window_head_ = 0;
   this->last_avg_rpm_ = 0.0f;
   this->last_clamped_rpm_ = 0.0f;
-  this->last_raw_rpm_ = 0.0f;
   // The flywheel came to rest at the last pulse, so the silence up to this pass earns the
   // session no metres and no watt hours: the totals stop where the pulses did.
   this->update_speed_raw_(0.0f, this->last_tick_ms_, false);
@@ -248,17 +253,51 @@ void RowingMachine::update_power_raw_(float power, uint32_t now_ms, bool smooth)
   this->work_integrator_.update(power, now_ms);
 }
 
+void RowingMachine::remember_rpm_(uint32_t edge_us, float rpm) {
+  this->rpm_window_[this->rpm_window_head_] = RpmEdge{edge_us, rpm};
+  this->rpm_window_head_ = (this->rpm_window_head_ + 1) % FORCE_RATE_HISTORY;
+  if (this->rpm_window_count_ < FORCE_RATE_HISTORY) {
+    this->rpm_window_count_++;
+  }
+}
+
+float RowingMachine::windowed_rpm_rate_(uint32_t edge_us, float rpm) const {
+  // Walk the window from the newest stored pulse back. Index 0 is the pulse being processed, so
+  // the walk starts at 1. Unsigned subtraction on the microsecond counter stays correct across its
+  // rollover, and accepted pulses always carry different edges, so the span is never empty.
+  const RpmEdge *reference = nullptr;
+  const RpmEdge *oldest = nullptr;
+  for (size_t i = 1; i < this->rpm_window_count_; i++) {
+    const RpmEdge &stored =
+        this->rpm_window_[(this->rpm_window_head_ + FORCE_RATE_HISTORY - 1 - i) % FORCE_RATE_HISTORY];
+    if (edge_us - stored.edge_us >= FORCE_RATE_WINDOW_US) {
+      reference = &stored;
+      break;
+    }
+    oldest = &stored;
+  }
+  // Nothing old enough: measure across the widest span there is, rather than inventing a rate from
+  // one pulse or reading the last one back as zero.
+  if (reference == nullptr) {
+    reference = oldest;
+  }
+  if (reference == nullptr) {
+    return 0.0f;
+  }
+  return (rpm - reference->rpm) * 1e6f / static_cast<float>(edge_us - reference->edge_us);
+}
+
 void RowingMachine::update_handle_force_() {
   if (!this->is_drive_phase_) {
     this->handle_force_ = 0.0f;
     return;
   }
-  // Two raw rpm readings over the exact microsecond gap between them (loop() already dropped a
-  // pulse with no earlier edge to measure). Smoothing the rpm before this point scales the
-  // acceleration by (1 - exp(-t/tau)) from wherever that smoothing restarted, and the catch - the
-  // start of the drive - is where the force peaks. The constants were fit against raw stream slopes
-  // (model.md §14), so raw slopes are what has to come out.
-  const float rpm_rate = (this->raw_rpm_ - this->last_raw_rpm_) * 1e6f / static_cast<float>(this->edge_pulse_width_us_);
+  // The rate comes from raw rpm only, across a fixed window: the constants were fit against raw
+  // stream slopes (model.md §14), and smoothing the rpm before differentiating scales the
+  // acceleration by (1 - exp(-t/tau)) from wherever that smoothing restarted - the catch, where
+  // the force peaks. Two consecutive pulses instead of a fixed window over-reads the other way, by
+  // (T_prev + T_now) / (2 * T_now), which is the 4x the machine showed at the catch.
+  const float rpm_rate = this->windowed_rpm_rate_(this->edge_microseconds_, this->raw_rpm_);
   this->handle_force_ = calc_handle_force(this->raw_rpm_, rpm_rate, this->inertia_, this->drum_radius_,
                                           this->parasitic_torque_, this->drag_scale_);
   this->handle_force_peak_ = std::max(this->handle_force_peak_, this->handle_force_);
@@ -486,9 +525,8 @@ void RowingMachine::reset() {
     this->rpm_filter_.apply(this->clamped_rpm_);
     this->speed_filter_.seed(this->speed_raw_, this->tick_ms_);
     this->power_filter_.seed(this->power_raw_, this->tick_ms_);
-    // Keep the force's rpm pair continuous across the reset, so the next pulse does not read the
-    // whole of the last rpm as one acceleration.
-    this->last_raw_rpm_ = this->raw_rpm_;
+    // The force window is deliberately kept: it still holds the pulses of the stroke in progress,
+    // which is what the next rate is measured against.
     this->drive_in_ms_ = this->edge_ms_;
     this->drive_in_pulses_ = this->total_pulses_at_edge_;
     this->release_in_ms_ = this->edge_ms_;

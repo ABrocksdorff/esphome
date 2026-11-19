@@ -545,12 +545,12 @@ While the cord is engaged the handle force is fully determined by what the flywh
 `D(omega)` is the coast-down law of §11-§12 and it is *added*, because during a drive the rower pays
 that torque as well as accelerating the wheel. Computed from raw rpm only (`raw_rpm_` in the
 firmware): the deceleration clamp lifts the reported rpm and would corrupt both the rate and the
-table lookup. The rate is two consecutive raw rpm readings over the exact microsecond interval
-between them (`edge_pulse_width_us_`), with nothing smoothed in front of the differentiation: an
-exponential average there scales the acceleration by (1 - e^(-t/tau)) measured from wherever that
-average last restarted, and the catch - where the force peaks - is the start of that window. At the
-live magnet count the interval between pulses is a quarter of a turn, 100-400 ms, so the rpm change
-across it is the stroke's own acceleration rather than noise to average away.
+table lookup. The rate is raw rpm against the newest stored pulse at least 300 ms old
+(`FORCE_RATE_WINDOW_US`), over the real elapsed microseconds, with nothing smoothed in front of the
+differentiation: an exponential average there scales the acceleration by (1 - e^(-t/tau)) measured
+from wherever that average last restarted, and the catch - where the force peaks - is the start of
+that window. At the live magnet count the interval between pulses is a quarter of a turn, 100-400 ms,
+so the rpm change across it is the stroke's own acceleration rather than noise to average away.
 
 | constant | yaml key | default | range | where it comes from |
 |---|---|---|---|---|
@@ -590,6 +590,19 @@ The same check through the firmware's own pulse path, not just the formula
 at 45 rpm/s, every pulse compared with what the fit predicts at that rpm. Its first reading, 272 ms
 into the drive at 65.3 rpm, reads 121.9 N where the fit says 121.9 N; the smoothed rpm read 35.5 N
 there, and did not reach 90 % of the figure anywhere in that ramp.
+
+Two more facts settled the rate's sampling. Taking it across two consecutive pulses divides a speed
+change that took the *previous*, longer pulse period by the new shorter one - an over-read of
+(T_prev + T_now) / (2 T_now) - and on the machine a single missed edge in the middle of a drive did
+exactly that: the stroke peak went from 430 N to 3945 N, which is the four times the luggage scale
+that `kraft` was showing. So the rate is now taken across a fixed 300 ms window (`FORCE_RATE_WINDOW_US`,
+the newest stored pulse at least that old as the reference), and the peak the `kraft` entity reports
+is the largest reading of the drive, not the one that closed it. Measured after the change: the same
+missed edge leaves the peak at 360 N unchanged (`RowingForce.OneMissedEdgeDoesNotMoveTheStrokePeak`),
+and a sparse catch - 5 rpm crawling, a first gap of 573 ms, 74 rpm/s up to 185 rpm - peaks at 308.9 N
+against the 305.3 N the fit predicts (`RowingForce.ASparseCatchDoesNotInventANewtonPeak`). The first
+two readings of such a catch are still diluted, because the pulses they are measured against are 3 s
+and 570 ms apart; from about 200 ms gaps onwards every reading follows the fit within 10 %.
 
 The figure reaches the stream as `"F"` (one decimal, unsmoothed, 0.0 whenever the phase is not a
 drive). The `force` sensor publishes the largest reading of the drive that just ended rather than

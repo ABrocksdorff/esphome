@@ -88,6 +88,18 @@ static constexpr float DURATION_FILTER_ALPHA = 0.3f;
 // follows it swing the flywheel, so the reading is smoothed over about one stroke cycle.
 static constexpr uint32_t SPEED_SMOOTHING_MS = 5000;
 static constexpr uint32_t POWER_SMOOTHING_MS = 5000;
+// The force's rpm rate is taken across at least this much time (300 ms) rather than across two
+// consecutive pulses. Each pulse's rpm is the average over the interval that produced it, so two
+// pulses divide a change that took the earlier, longer interval by the new shorter one: an
+// over-read of (T_prev + T_now) / (2 * T_now), which on the machine reaches 4x at the catch where
+// the pulse period falls from half a second to a sixth of it. A fixed window spans at least two
+// pulses mid-stroke (150 ms at 100 rpm with 4 magnets) and keeps that factor near 1.
+static constexpr uint32_t FORCE_RATE_WINDOW_US = 300000;
+// How many pulse periods the window may reach back over: 16 periods cover 300 ms down to a 19 ms
+// period (about 790 rpm at 4 magnets). Faster than that falls back to the oldest stored pulse,
+// which only shortens the window.
+// ponytail: 16 samples is 128 bytes of RAM; raise it if a build spins a much faster disc
+static constexpr size_t FORCE_RATE_HISTORY = 16;
 // Caps the flywheel pulse stream at about 10 Hz; each sample is a blocking text_sensor send to
 // the native API. The phase boundary samples are deliberately not throttled: they carry the
 // stroke shape.
@@ -422,9 +434,14 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   /// and the readings start again with the first pulse that does.
   void update_speed_raw_(float speed, uint32_t now_ms, bool smooth);
   void update_power_raw_(float power, uint32_t now_ms, bool smooth);
-  /// Recompute the handle force from the pulse being processed by differentiating the raw rpm
-  /// against the previous pulse, and keep the drive's peak force for the sensor.
+  /// Recompute the handle force from the pulse being processed, and keep the drive's peak force
+  /// for the sensor.
   void update_handle_force_();
+  /// Add this pulse's raw rpm and the microseconds of its edge to the force window.
+  void remember_rpm_(uint32_t edge_us, float rpm);
+  /// Raw rpm rate in rpm per second: this pulse's rpm against the newest stored pulse at least
+  /// FORCE_RATE_WINDOW_US old (or the oldest stored one, if none is old enough yet).
+  float windowed_rpm_rate_(uint32_t edge_us, float rpm) const;
   void update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter);
   void init_drag_();
 
@@ -484,6 +501,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   // the pulse being processed
   uint32_t tick_ms_{0};
   uint32_t edge_ms_{0};
+  uint32_t edge_microseconds_{0};
   uint32_t edge_pulse_width_us_{0};
   uint32_t edge_delta_t_ms_{0};
   uint32_t last_edge_ms_{0};
@@ -497,7 +515,15 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   float avg_rpm_{0.0f};
   float last_avg_rpm_{0.0f};
   float last_clamped_rpm_{0.0f};
-  float last_raw_rpm_{0.0f};
+  // The force window: raw rpm with the microseconds of the edge that produced it, newest at the
+  // head. Fixed size, nothing allocated after setup.
+  struct RpmEdge {
+    uint32_t edge_us;
+    float rpm;
+  };
+  std::array<RpmEdge, FORCE_RATE_HISTORY> rpm_window_{};
+  size_t rpm_window_head_{0};
+  size_t rpm_window_count_{0};
   EmaFilter rpm_filter_{RPM_FILTER_ALPHA};
   EmaFilter drag_filter_{DRAG_FILTER_ALPHA};
   TimedEmaFilter speed_filter_{SPEED_SMOOTHING_MS};

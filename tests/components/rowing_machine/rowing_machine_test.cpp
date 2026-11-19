@@ -518,12 +518,13 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
   rower.run_loop(1000);
   EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0,"rpm":600.0,"gap":1000,"drive":1,"F":0.0})");
 
-  // The drive ends: the sample carries its pulses and its length. The interval this pulse
-  // measured took the wheel from 600 to 560.7 rpm, far faster than the 53.3 rpm/s a free wheel
-  // loses at that speed, so the cord is being pulled back and the newtons are negative.
+  // The drive ends. The rate of this pulse is taken across the force window, and the newest pulse
+  // old enough is the one that opened the drive 1.6 s back: 600 down to 560.7 rpm over that span is
+  // -24.5 rpm/s, slower than the 53.3 rpm/s a free wheel loses at that speed, so the newtons stay
+  // positive rather than reading the short closing interval as a hard brake.
   rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
-  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0,"rpm":560.7,"gap":1600,"drive":1,"F":-393.9})");
+  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0,"rpm":560.7,"gap":1600,"drive":1,"F":263.3})");
 
   // The release ends: first the marker that opens the new drive, then the first sample of
   // that drive, whose force is positive because the pull is speeding the flywheel up.
@@ -572,11 +573,11 @@ TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
   // phase, so it is delivered unthrottled and reports the whole drive.
   rower.feed_pulse(1600, 107000);
   rower.run_loop(1600);
-  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0,"rpm":560.7,"gap":50,"drive":1,"F":-393.9})");
+  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0,"rpm":560.7,"gap":50,"drive":1,"F":122.0})");
 
-  // The entity reports the peak of the drive that just closed, not that closing sample: the pull
-  // held the wheel at a steady 600 rpm, which is a coast-rate force of 310 N, and the last sample
-  // alone would read a hard brake.
+  // The entity reports the peak of the drive that just closed, not that closing sample. The pull
+  // held the wheel at a steady 600 rpm, which is a coast-rate force of 310 N; the window across
+  // the closing pulse reaches 400 ms back and reads -98 rpm/s, a brake of only 122 N.
   const float steady = calc_handle_force(600.0f, 0.0f, DEFAULT_INERTIA, DEFAULT_DRUM_RADIUS, DEFAULT_PARASITIC_TORQUE,
                                          DEFAULT_DRAG_SCALE);
   EXPECT_NEAR(force.get_state(), steady, 0.01f);
@@ -855,6 +856,85 @@ TEST(RowingForce, ARampUpHoldsItsForceFromTheFirstPulse) {
   }
   // The force rises the whole way up the ramp, so the drive's peak is its last reading.
   EXPECT_NEAR(rower.newtons_peak(), last_expected, 0.2f * std::fabs(last_expected));
+}
+
+TEST(RowingForce, ASparseCatchDoesNotInventANewtonPeak) {
+  // A flywheel crawling at 5 rpm (one pulse every 3 s at 4 magnets) pulled up through 150 rpm in
+  // about two seconds. The quarter-turn edges of a wheel with a constant acceleration fall at
+  // rpm0*t + a*t^2/2 = 60k/4 turns, so this is the shape of a real catch: the first gap is 573 ms
+  // and the ones after it shrink towards 100 ms.
+  //
+  // The stroke peak is what the `kraft` entity reports, and it has to stay near the newtons the
+  // pull really costs. The first two readings of the catch are still diluted - the pulses they are
+  // measured against are 3 s and 570 ms apart, and no window can fix an average that was taken over
+  // three seconds - but they no longer carry the peak, and from about 200 ms gaps onwards the
+  // readings follow the fit.
+  RowingProbe rower(4);  // the deceleration clamp is on, as it is on the machine
+  constexpr float ramp_rpm_per_s = 74.0f;
+  constexpr float crawl_rpm = 5.0f;
+
+  uint32_t now_ms = 1000;
+  rower.feed_pulse(now_ms, 3000000);  // the crawl: three seconds of a nearly still wheel
+  rower.run_loop(now_ms);
+  float last_edge_s = 0.0f;
+  float last_expected = 0.0f;
+  int samples = 0;
+  for (int turn = 1; turn <= 16; turn++) {
+    const float target = 60.0f * static_cast<float>(turn) / static_cast<float>(rower.magnet_count());
+    const float edge_s =
+        (-crawl_rpm + std::sqrt(crawl_rpm * crawl_rpm + 2.0f * ramp_rpm_per_s * target)) / ramp_rpm_per_s;
+    const uint32_t width_us = static_cast<uint32_t>(std::lround((edge_s - last_edge_s) * 1e6f));
+    last_edge_s = edge_s;
+    now_ms += width_us / 1000;
+    rower.feed_pulse(now_ms, width_us);
+    rower.run_loop(now_ms);
+    // Outside a drive phase the force is zero by definition, so a positive reading is a drive pulse.
+    const float reported = rower.newtons();
+    if (reported <= 0.0f) {
+      continue;
+    }
+    const float expected = calc_handle_force(rower.measured_rpm(), ramp_rpm_per_s, DEFAULT_INERTIA, DEFAULT_DRUM_RADIUS,
+                                             DEFAULT_PARASITIC_TORQUE, DEFAULT_DRAG_SCALE);
+    if (samples >= 4) {
+      EXPECT_NEAR(reported, expected, 0.15f * std::fabs(expected))
+          << "at " << rower.measured_rpm() << " rpm, gap " << width_us / 1000 << " ms, sample " << samples;
+    }
+    last_expected = expected;
+    samples++;
+  }
+  EXPECT_GE(samples, 10);
+  EXPECT_NEAR(rower.newtons_peak(), last_expected, 0.3f * std::fabs(last_expected));
+}
+
+TEST(RowingForce, OneMissedEdgeDoesNotMoveTheStrokePeak) {
+  // A missed edge reads a fifth of the flywheel's speed, and the pulse after it reads all of that
+  // back in one step of 80 ms: nearly 2000 rpm/s of nothing, several kilonewtons. Across the force
+  // window both pulses are measured against a reference from before the miss, so the stroke peak
+  // does not notice it. The clamp holds the drive open across the miss, as it does on the machine.
+  auto peak_for = [](std::array<uint32_t, 16> widths) {
+    RowingProbe rower(4);
+    text_sensor::TextSensor curve;
+    rower.set_curve_sensor(&curve);
+    uint32_t now_ms = 1000;
+    for (const uint32_t width_us : widths) {
+      rower.feed_pulse(now_ms, width_us);
+      rower.run_loop(now_ms);
+      now_ms += width_us / 1000;
+    }
+    return rower.newtons_peak();
+  };
+  // The drive opens after about 750 ms of rising rpm; the miss lands roughly 250 ms into it, which
+  // is inside the 500 ms a phase must last before it can end, so the drive is still open on both
+  // sides of it.
+  const std::array<uint32_t, 16> clean{100000, 95000, 90000, 85000, 80000, 80000, 80000, 80000,
+                                       80000,  80000, 80000, 80000, 80000, 80000, 80000, 80000};
+  auto broken = clean;
+  broken[11] = 500000;  // one period read five times long
+
+  const float clean_peak = peak_for(clean);
+  const float broken_peak = peak_for(broken);
+  EXPECT_GT(clean_peak, 0.0f);
+  EXPECT_NEAR(broken_peak, clean_peak, 0.3f * std::fabs(clean_peak));
 }
 
 TEST(RowingForce, TheDecelerationClampDoesNotLiftIt) {
