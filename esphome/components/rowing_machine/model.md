@@ -464,3 +464,21 @@ The deceleration clamp is active during every release. The log shows 108 warning
 for example `rpm 105.6 below drag floor 106.6, clamping`. The stream carries the raw value so the
 measurements above are clean, but the speed and power the firmware reports during a release are
 lifted by the clamp. A/B test of the clamp during rowing is still outstanding.
+
+## 13. The drive side is not free (luggage-scale probe, pulley attempt)
+
+1.5 kg on a luggage scale at the handle is needed to move it at all: 14.7 N, 0.74 N*m referred to
+the 0.05 m sprocket. That is the return band plus the cord path. It does **not** act on the flywheel
+during a coast — the freewheel decouples the handle side — which is why coast-down came out clean.
+It does mean every drive stroke pays that toll first.
+
+2 kg hanging over a metal pipe as a pulley moved nothing: rope on pipe is a capstan, about 90 deg of
+wrap at µ ≈ 0.3 costs a factor of e^1.5 ≈ 4.5, so 19.6 N arrives as roughly 4 N, under the 14.7 N
+breakaway. A bearing sheave (skate/rollerblade wheel on a bolt) or no change of direction at all is
+required for a mass-drop test.
+
+Pulley-free alternative that gives the same number: pull the handle at a *steady* speed with the
+scale in line, at two different speeds, and subtract. The band and cord friction are the same in both
+pulls, so the difference in tension is pure flywheel drag:
+`I_p = (T1 - T2) * r_s / ((a*w1 + b*w1^2) - (a*w2 + b*w2^2))`, with `a`, `b` from §11 and the rpm
+read from the live stream rather than guessed.
