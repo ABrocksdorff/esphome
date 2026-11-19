@@ -21,7 +21,7 @@ has not been confirmed on the real machine.
 | H6 | Tank: inner radius `R_t` (m) | 0,3m | Tape measure |
 | H7 | Tank: water depth `h` (m), water volume `V` (m³) | 0,055m | Know the fill line; `V = π R_t² h` if the tank is cylindrical |
 | H8 | Baffles or any flow restriction in the tank? | no | Look. A baffle changes the model a lot (see §6) |
-| H9 | Sprocket / drive radius `r_s` (m) — where the cord force becomes torque | 0,05m | Measure the groove diameter the cord rides in |
+| H9 | Sprocket / drive radius `r_s` (m) — where the cord force becomes torque | 0.060 m: drum circumference 370 mm, cord 2.25 mm, so the cord centre-line rides at 60 mm. Spiral wound, but it traverses the drum width during a stroke, so the radius is constant within a stroke and only drops 2.25 mm per full layer across many strokes | measured |
 | H10 | Gear ratio wheel : sprocket (`1` = same shaft) | 1 | Count teeth, or turns |
 | H11 | Magnets on the wheel `magnets` | ✅ schema, 1–64 | already configured |
 | H12 | Sensor: reed switch / Hall, and the pulse polarity (low = magnet past?) | ❓ the code counts a pulse on a **long-enough low** level after a valid high | check the datasheet |
@@ -467,8 +467,8 @@ lifted by the clamp. A/B test of the clamp during rowing is still outstanding.
 
 ## 13. The drive side is not free (luggage-scale probe, pulley attempt)
 
-1.5 kg on a luggage scale at the handle is needed to move it at all: 14.7 N, 0.74 N*m referred to
-the 0.05 m sprocket. That is the return band plus the cord path. It does **not** act on the flywheel
+1.5 kg on a luggage scale at the handle is needed to move it at all: 14.7 N, 0.88 N*m referred to
+the 0.060 m drum. That is the return band plus the cord path. It does **not** act on the flywheel
 during a coast — the freewheel decouples the handle side — which is why coast-down came out clean.
 It does mean every drive stroke pays that toll first.
 
