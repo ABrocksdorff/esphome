@@ -27,6 +27,10 @@ CONF_MAGNETS = "magnets"
 CONF_SPEED_MAGIC = "speed_magic"
 CONF_POWER_MAGIC = "power_magic"
 CONF_MAX_DECELERATION = "max_deceleration"
+CONF_INERTIA = "inertia"
+CONF_PARASITIC_TORQUE = "parasitic_torque"
+CONF_DRUM_RADIUS = "drum_radius"
+CONF_DRAG_SCALE = "drag_scale"
 CONF_HIGH_FREQ_LOOP = "high_freq_loop"
 CONF_ROWING_MACHINE_ID = "rowing_machine_id"
 
@@ -34,6 +38,12 @@ CONF_ROWING_MACHINE_ID = "rowing_machine_id"
 DEFAULT_SPEED_MAGIC = round(math.pi * 0.55, 6)
 DEFAULT_POWER_MAGIC = 2.8
 DEFAULT_MAX_DECELERATION = 0.995
+# Drive force model, measured on the machine (model.md §15): flywheel inertia including the
+# water it drags along, the band and cord path torque, the drum groove radius the cord rides in.
+DEFAULT_INERTIA = 1.10
+DEFAULT_PARASITIC_TORQUE = 1.00
+DEFAULT_DRUM_RADIUS = 0.060
+DEFAULT_DRAG_SCALE = 1.0
 
 # Both periods are floored at a millisecond by the firmware, which times the flywheel edges
 # in microseconds, so the schema rejects what it would otherwise quietly change.
@@ -84,6 +94,18 @@ CONFIG_SCHEMA = cv.All(
                 cv.Optional(
                     CONF_MAX_DECELERATION, default=DEFAULT_MAX_DECELERATION
                 ): cv.float_range(min=0.0, max=1.0),
+                cv.Optional(CONF_INERTIA, default=DEFAULT_INERTIA): cv.float_range(
+                    min=0.1, max=5.0
+                ),
+                cv.Optional(
+                    CONF_PARASITIC_TORQUE, default=DEFAULT_PARASITIC_TORQUE
+                ): cv.float_range(min=0.0, max=5.0),
+                cv.Optional(
+                    CONF_DRUM_RADIUS, default=DEFAULT_DRUM_RADIUS
+                ): cv.float_range(min=0.01, max=0.2),
+                cv.Optional(
+                    CONF_DRAG_SCALE, default=DEFAULT_DRAG_SCALE
+                ): cv.float_range(min=0.0, max=3.0),
                 cv.Optional(CONF_HIGH_FREQ_LOOP, default=False): cv.boolean,
                 cv.Optional(CONF_DEBUG, default=False): cv.boolean,
             }
@@ -108,3 +130,7 @@ async def to_code(config: ConfigType) -> None:
     cg.add(var.set_pin(pin))
     cg.add(var.set_high_freq_loop(config[CONF_HIGH_FREQ_LOOP]))
     cg.add(var.set_verbose(config[CONF_DEBUG]))
+    cg.add(var.set_inertia(config[CONF_INERTIA]))
+    cg.add(var.set_parasitic_torque(config[CONF_PARASITIC_TORQUE]))
+    cg.add(var.set_drum_radius(config[CONF_DRUM_RADIUS]))
+    cg.add(var.set_drag_scale(config[CONF_DRAG_SCALE]))

@@ -21,6 +21,8 @@ sensor:
       name: Split
     power:
       name: Power
+    force:
+      name: Force
     distance:
       name: Distance
     work:

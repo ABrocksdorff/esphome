@@ -9,6 +9,10 @@ rowing_machine:
   speed_magic: 3.0
   power_magic: 5.0
   max_deceleration: 0
+  inertia: 5.0
+  parasitic_torque: 5.0
+  drum_radius: 0.2
+  drag_scale: 3.0
   high_freq_loop: false
   debug: false
 

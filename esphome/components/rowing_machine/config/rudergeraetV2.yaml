@@ -126,6 +126,34 @@ sensor:
         id(my_rower).set_max_deceleration(x);
 
   - platform: mqtt_subscribe
+    id: mqtt_inertia
+    topic: ${device_name}/set/inertia
+    on_value:
+      lambda: |-
+        id(my_rower).set_inertia(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_parasitic_torque
+    topic: ${device_name}/set/parasitic_torque
+    on_value:
+      lambda: |-
+        id(my_rower).set_parasitic_torque(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_drum_radius
+    topic: ${device_name}/set/drum_radius
+    on_value:
+      lambda: |-
+        id(my_rower).set_drum_radius(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_drag_scale
+    topic: ${device_name}/set/drag_scale
+    on_value:
+      lambda: |-
+        id(my_rower).set_drag_scale(x);
+
+  - platform: mqtt_subscribe
     id: mqtt_led1
     topic: ${device_name}/set/led1
     on_value:
@@ -230,6 +258,12 @@ sensor:
       name: "Leistung"
       id: power_out
       unit_of_measurement: "W"
+      accuracy_decimals: 1
+
+    force:
+      name: "Kraft"
+      id: force_out
+      unit_of_measurement: "N"
       accuracy_decimals: 1
 
     distance:

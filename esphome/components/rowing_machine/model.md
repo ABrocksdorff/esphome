@@ -535,3 +535,50 @@ against the scale's 12.4 / 13.8 / 13.4 / 12.7 / 11.5 / 11.7 kg.
 With `I_p`, `tau_para`, `D(omega)` and `r_s` all measured, handle force during a drive phase is no
 longer a guess: `F = (I_p * (d omega/dt + D(omega)) + tau_para) / r_s`, and this same scale test is
 the validation for it.
+
+## 15. Handle force in newtons (implemented)
+
+While the cord is engaged the handle force is fully determined by what the flywheel does:
+
+    F = ( I_p * ( d omega/dt + D(omega) ) + tau_para ) / r_s        [newtons, omega in rad/s]
+
+`D(omega)` is the coast-down law of §11-§12 and it is *added*, because during a drive the rower pays
+that torque as well as accelerating the wheel. Computed from raw rpm only (`raw_rpm_` in the
+firmware): the deceleration clamp lifts the reported rpm and would corrupt both the rate and the
+table lookup. The rpm is smoothed with a 350 ms exponential average before differentiating, because
+one pulse is only a quarter of a turn at the live magnet count and its raw rpm jumps further than
+the stroke's real rate; the cost is about 350 ms of lag on the newton figure.
+
+| constant | yaml key | default | range | where it comes from |
+|---|---|---|---|---|
+| `I_p` | `inertia` | 1.10 kg m^2 | 0.1-5 | §14, +/- 0.2 |
+| `tau_para` | `parasitic_torque` | 1.00 N m | 0-5 | §14, +/- 0.1; the breakaway pull of §13 said 0.88 |
+| `r_s` | `drum_radius` | 0.060 m | 0.01-0.2 | §1 H9 |
+| - | `drag_scale` | 1.0 | 0-3 | tuning knob over the whole table |
+
+Coast-down `D`, rpm per second, one entry every 25 rpm from 0 to 300 (`DRAG_TABLE_RPM_PER_S`,
+interpolated piecewise linearly and clamped to the span):
+
+    0.0, 2.3, 6.5, 11.9, 21.6, 35.5, 53.3, 70.0, 85.0, 100.8, 117.5, 134.9, 153.0
+
+A fit is not enough here: the measured curve is steeper above 150 rpm than any quadratic that also
+fits the low end. 40-200 rpm is measured on the machine (§12), the rest of the span is extrapolated.
+
+The nine drags of §14, recomputed from the firmware's own constants
+(`CalcHandleForce.ReproducesTheNineLuggageScaleDrags`):
+
+| mean rpm | slope rpm/s | scale N | firmware N | error |
+|---|---|---|---|---|
+| 34.7 | +2.7 | 26.5 | 29.4 | +10.9 % |
+| 39.7 | +6.4 | 38.3 | 38.1 | -0.5 % |
+| 34.5 | +5.1 | 33.4 | 33.9 | +1.6 % |
+| 85.9 | +47.2 | 121.6 | 138.3 | +13.7 % |
+| 107.5 | +29.7 | 135.4 | 123.2 | -9.0 % |
+| 95.8 | +35.9 | 131.5 | 123.9 | -5.8 % |
+| 91.4 | +34.3 | 124.6 | 117.6 | -5.6 % |
+| 82.6 | +33.0 | 112.8 | 108.5 | -3.8 % |
+| 85.4 | +26.1 | 114.8 | 97.4 | -15.2 % |
+
+All nine inside +/- 20 %: mean signed error -1.5 %, mean absolute 7.3 %, which is the size of the
+scale's own reading error (§14). The figure reaches the stream as `"F"` (one decimal, 0.0 whenever
+the phase is not a drive) and the `force` sensor publishes it with the stroke statistics.

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <cinttypes>
 #include <cmath>
 #include <cstddef>
@@ -44,6 +45,27 @@ static constexpr float MIN_POWER_MAGIC = 1.0f;
 static constexpr float MAX_POWER_MAGIC = 5.0f;
 static constexpr float MIN_DECELERATION = 0.0f;
 static constexpr float MAX_DECELERATION = 1.0f;
+// The drive force model (model.md §15). Measured on the machine to about a tenth; the runtime
+// setters clamp to the bounds cv.float_range validates in __init__.py.
+static constexpr float MIN_INERTIA = 0.1f;
+static constexpr float MAX_INERTIA = 5.0f;
+static constexpr float DEFAULT_INERTIA = 1.10f;  // kg m^2, flywheel plus the water it drags
+static constexpr float MIN_PARASITIC_TORQUE = 0.0f;
+static constexpr float MAX_PARASITIC_TORQUE = 5.0f;
+static constexpr float DEFAULT_PARASITIC_TORQUE = 1.00f;  // N m, return band plus cord path
+static constexpr float MIN_DRUM_RADIUS = 0.01f;
+static constexpr float MAX_DRUM_RADIUS = 0.2f;
+static constexpr float DEFAULT_DRUM_RADIUS = 0.060f;  // m, the groove the cord rides in
+static constexpr float MIN_DRAG_SCALE = 0.0f;
+static constexpr float MAX_DRAG_SCALE = 3.0f;
+static constexpr float DEFAULT_DRAG_SCALE = 1.0f;
+// rpm -> rad/s
+static constexpr float RPM_TO_RAD_PER_S = 0.10471976f;
+// Coast-down rate of the free flywheel in rpm per second, one entry every 25 rpm from 0 to 300.
+// 40-200 rpm is measured on the machine, the rest of the span is extrapolated (model.md §11-§12).
+static constexpr float DRAG_TABLE_STEP_RPM = 25.0f;
+static constexpr std::array<float, 13> DRAG_TABLE_RPM_PER_S{0.0f,  2.3f,  6.5f,   11.9f,  21.6f,  35.5f, 53.3f,
+                                                            70.0f, 85.0f, 100.8f, 117.5f, 134.9f, 153.0f};
 // A drive or a release must last this long before its rpm change ends the phase.
 static constexpr uint32_t MIN_DRIVE_DURATION_MS = 500;
 static constexpr uint32_t MIN_RELEASE_DURATION_MS = 750;
@@ -66,16 +88,22 @@ static constexpr float DURATION_FILTER_ALPHA = 0.3f;
 // follows it swing the flywheel, so the reading is smoothed over about one stroke cycle.
 static constexpr uint32_t SPEED_SMOOTHING_MS = 5000;
 static constexpr uint32_t POWER_SMOOTHING_MS = 5000;
+// The rpm the drive force is differentiated from is smoothed much shorter: the figure is read
+// pulse by pulse inside one stroke, so a smoothing of a stroke cycle would smear the pull away.
+static constexpr uint32_t FORCE_SMOOTHING_MS = 350;
 // Caps the flywheel pulse stream at about 10 Hz; each sample is a blocking text_sensor send to
 // the native API. The phase boundary samples are deliberately not throttled: they carry the
 // stroke shape.
 // ponytail: fixed rate, a config knob only if someone needs a different one
 static constexpr uint32_t CURVE_MIN_INTERVAL_MS = 100;
-// Worst case for one stream sample is 89 characters: 40 of braces, commas and key names, plus
+// Worst case for one stream sample is 106 characters: 45 of braces, commas and key names, plus
 // p, ms and gap at their ten digit uint32 extremes, N at its eleven character int32 extreme,
 // rpm at one decimal (seven characters, because the pulse filter floors a gap at 1 ms and
-// 60 000 000 / 1000 is under 60 000 rpm), and the drive flag at one. Plus the NUL.
-static constexpr size_t CURVE_JSON_MAX_LEN = 90;
+// 60 000 000 / 1000 is under 60 000 rpm), the drive flag at one, and F at one decimal at the
+// ceiling the schema bounds allow - the smoothed rpm cannot jump more than 60 000 rpm across the
+// 1 ms floor on a gap, so the largest newton figure is 5 kg m^2 * 60 000 rpm/ms * 2*pi/60 /
+// 0.01 m, ten digits before the point. Plus the NUL.
+static constexpr size_t CURVE_JSON_MAX_LEN = 107;
 // Worst case for the target JSON is 32 characters, so two bytes are spare.
 static constexpr size_t TARGET_JSON_MAX_LEN = 34;
 
@@ -219,6 +247,33 @@ inline float calc_rpm_after_rate(float rpm, float rate, uint32_t duration_ms) {
   return rpm * std::exp(rate * static_cast<float>(duration_ms));
 }
 
+/// Coast-down rate the free flywheel shows at `rpm`, in rpm per second: the measured table
+/// linearly interpolated and scaled by `drag_scale`. A lookup outside the table's span reads
+/// its nearest end rather than extrapolating further.
+inline float calc_coast_rate(float rpm, float drag_scale) {
+  const float index = rpm / DRAG_TABLE_STEP_RPM;
+  if (index <= 0.0f) {
+    return DRAG_TABLE_RPM_PER_S.front() * drag_scale;
+  }
+  if (index >= static_cast<float>(DRAG_TABLE_RPM_PER_S.size() - 1)) {
+    return DRAG_TABLE_RPM_PER_S.back() * drag_scale;
+  }
+  const size_t lower = static_cast<size_t>(index);
+  const float weight = index - static_cast<float>(lower);
+  const float rate =
+      DRAG_TABLE_RPM_PER_S[lower] + weight * (DRAG_TABLE_RPM_PER_S[lower + 1] - DRAG_TABLE_RPM_PER_S[lower]);
+  return rate * drag_scale;
+}
+
+/// Handle force in newtons while the cord is engaged: what it costs to accelerate the flywheel,
+/// to hold the water off it at this speed, and to pay the band and the cord path. `rpm_rate` is
+/// the rate of change of the same rpm reading it is handed, in rpm per second.
+inline float calc_handle_force(float rpm, float rpm_rate, float inertia, float drum_radius, float parasitic_torque,
+                               float drag_scale) {
+  const float omega_rate = (rpm_rate + calc_coast_rate(rpm, drag_scale)) * RPM_TO_RAD_PER_S;
+  return (inertia * omega_rate + parasitic_torque) / drum_radius;
+}
+
 /// Strokes per minute for a drive and a release phase of the given lengths.
 inline float calc_strokes_per_minute(float drive_ms, float release_ms) {
   const float cycle_ms = drive_ms + release_ms;
@@ -229,16 +284,17 @@ inline float calc_strokes_per_minute(float drive_ms, float release_ms) {
 }
 
 /// One sample of the flywheel stream, as
-/// `{"p":..,"ms":..,"N":..,"rpm":..,"gap":..,"drive":0|1}`. `p` and `ms` count the pulses and
+/// `{"p":..,"ms":..,"N":..,"rpm":..,"gap":..,"drive":0|1,"F":..}`. `p` and `ms` count the pulses and
 /// milliseconds since the phase `drive` names opened, `gap` is the milliseconds since the
-/// previous accepted pulse and `rpm` the rate over that gap before any filtering.
+/// previous accepted pulse, `rpm` the rate over that gap before any filtering and `F` the handle
+/// force in newtons, zero outside a drive phase.
 /// Returns the number of characters written, or 0 if the buffer was too small.
 inline size_t format_curve_json(char *buf, size_t size, uint32_t pulses, uint32_t duration_ms, int32_t force, float rpm,
-                                uint32_t gap_ms, bool drive) {
+                                uint32_t gap_ms, bool drive, float newtons) {
   const int written = snprintf(buf, size,
                                R"({"p":%)" PRIu32 R"(,"ms":%)" PRIu32 R"(,"N":%)" PRId32 R"(,"rpm":%.1f,"gap":%)" PRIu32
-                               R"(,"drive":%d})",
-                               pulses, duration_ms, force, rpm, gap_ms, drive ? 1 : 0);
+                               R"(,"drive":%d,"F":%.1f})",
+                               pulses, duration_ms, force, rpm, gap_ms, drive ? 1 : 0, newtons);
   if (written < 0 || static_cast<size_t>(written) >= size) {
     return 0;
   }
@@ -308,6 +364,17 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void set_max_deceleration(float max_deceleration) {
     this->max_deceleration_ = std::clamp(max_deceleration, MIN_DECELERATION, MAX_DECELERATION);
   }
+  /// The drive force model: the flywheel inertia in kg m^2, the constant parasitic torque of the
+  /// band and cord path in N m, the drum radius the cord winds on in m, and a factor on the
+  /// measured coast-down table. Out-of-range values are clamped.
+  void set_inertia(float inertia) { this->inertia_ = std::clamp(inertia, MIN_INERTIA, MAX_INERTIA); }
+  void set_parasitic_torque(float parasitic_torque) {
+    this->parasitic_torque_ = std::clamp(parasitic_torque, MIN_PARASITIC_TORQUE, MAX_PARASITIC_TORQUE);
+  }
+  void set_drum_radius(float drum_radius) {
+    this->drum_radius_ = std::clamp(drum_radius, MIN_DRUM_RADIUS, MAX_DRUM_RADIUS);
+  }
+  void set_drag_scale(float drag_scale) { this->drag_scale_ = std::clamp(drag_scale, MIN_DRAG_SCALE, MAX_DRAG_SCALE); }
 
   void set_drive_sensor(binary_sensor::BinarySensor *sensor) { this->drive_out_ = sensor; }
   void set_release_sensor(binary_sensor::BinarySensor *sensor) { this->release_out_ = sensor; }
@@ -316,6 +383,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void set_speed_sensor(sensor::Sensor *sensor) { this->speed_out_ = sensor; }
   void set_split_sensor(sensor::Sensor *sensor) { this->split_out_ = sensor; }
   void set_power_sensor(sensor::Sensor *sensor) { this->power_out_ = sensor; }
+  void set_force_sensor(sensor::Sensor *sensor) { this->force_out_ = sensor; }
   void set_distance_sensor(sensor::Sensor *sensor) { this->distance_out_ = sensor; }
   void set_work_sensor(sensor::Sensor *sensor) { this->work_out_ = sensor; }
   void set_strokes_sensor(sensor::Sensor *sensor) { this->strokes_out_ = sensor; }
@@ -356,6 +424,8 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   /// and the readings start again with the first pulse that does.
   void update_speed_raw_(float speed, uint32_t now_ms, bool smooth);
   void update_power_raw_(float power, uint32_t now_ms, bool smooth);
+  /// Recompute the handle force from the pulse being processed; zero outside a drive phase.
+  void update_handle_force_();
   void update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter);
   void init_drag_();
 
@@ -365,6 +435,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void publish_all_();
   void publish_speed_();
   void publish_power_();
+  void publish_force_();
   void publish_integrals_();
   void publish_totals_();
   void publish_stroke_stats_();
@@ -385,6 +456,10 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   float speed_magic_;
   float power_magic_;
   float max_deceleration_;  // 0 turns the deceleration clamp off
+  float inertia_{DEFAULT_INERTIA};
+  float parasitic_torque_{DEFAULT_PARASITIC_TORQUE};
+  float drum_radius_{DEFAULT_DRUM_RADIUS};
+  float drag_scale_{DEFAULT_DRAG_SCALE};
   const bool filter_rpm_;
   bool high_freq_loop_{false};
   bool verbose_{false};
@@ -427,11 +502,13 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   EmaFilter drag_filter_{DRAG_FILTER_ALPHA};
   TimedEmaFilter speed_filter_{SPEED_SMOOTHING_MS};
   TimedEmaFilter power_filter_{POWER_SMOOTHING_MS};
+  TimedEmaFilter force_rpm_filter_{FORCE_SMOOTHING_MS};
   EmaFilter drive_length_filter_{DURATION_FILTER_ALPHA};
   EmaFilter release_length_filter_{DURATION_FILTER_ALPHA};
   float speed_raw_{0.0f};
   float power_raw_{0.0f};
   float last_power_raw_{0.0f};
+  float handle_force_{0.0f};
   TrapezoidIntegrator distance_integrator_{1.0f / MILLISECONDS_PER_SECOND};
   TrapezoidIntegrator work_integrator_{1.0f / MILLISECONDS_PER_HOUR};
 
@@ -457,6 +534,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   sensor::Sensor *speed_out_{nullptr};
   sensor::Sensor *split_out_{nullptr};
   sensor::Sensor *power_out_{nullptr};
+  sensor::Sensor *force_out_{nullptr};
   sensor::Sensor *distance_out_{nullptr};
   sensor::Sensor *work_out_{nullptr};
   sensor::Sensor *strokes_out_{nullptr};

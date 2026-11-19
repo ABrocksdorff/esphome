@@ -2,6 +2,7 @@
 
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <string>
 
@@ -65,6 +66,63 @@ TEST(CalcRpmAfterRate, ReversesTheLogRate) {
 }
 
 TEST(CalcRpmAfterRate, NoTimeMeansNoChange) { EXPECT_FLOAT_EQ(calc_rpm_after_rate(100.0f, -0.001f, 0), 100.0f); }
+
+// --- calc_coast_rate ---
+
+TEST(CalcCoastRate, ReadsTheTableAtItsPoints) {
+  EXPECT_FLOAT_EQ(calc_coast_rate(0.0f, 1.0f), 0.0f);
+  EXPECT_FLOAT_EQ(calc_coast_rate(100.0f, 1.0f), 21.6f);
+  EXPECT_FLOAT_EQ(calc_coast_rate(300.0f, 1.0f), 153.0f);
+}
+
+TEST(CalcCoastRate, InterpolatesBetweenThePoints) {
+  EXPECT_NEAR(calc_coast_rate(87.5f, 1.0f), (11.9f + 21.6f) / 2.0f, 1e-4f);
+  EXPECT_NEAR(calc_coast_rate(10.0f, 1.0f), 0.4f * 2.3f, 1e-5f);
+}
+
+TEST(CalcCoastRate, ALookupOutsideTheTableReadsItsNearestEnd) {
+  EXPECT_FLOAT_EQ(calc_coast_rate(-25.0f, 1.0f), 0.0f);
+  EXPECT_FLOAT_EQ(calc_coast_rate(400.0f, 1.0f), 153.0f);
+}
+
+TEST(CalcCoastRate, DragScaleScalesTheWholeTable) {
+  EXPECT_FLOAT_EQ(calc_coast_rate(100.0f, 2.0f), 43.2f);
+  EXPECT_FLOAT_EQ(calc_coast_rate(100.0f, 0.0f), 0.0f);
+}
+
+// --- calc_handle_force ---
+
+TEST(CalcHandleForce, ASteadyFlywheelPaysTheCoastAndTheBand) {
+  // No acceleration at 100 rpm: the pull holds the water off the wheel and drags the band along.
+  EXPECT_NEAR(calc_handle_force(100.0f, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f), 21.6f * RPM_TO_RAD_PER_S + 1.0f, 1e-4f);
+  // With the coast table switched off and no inertia to accelerate, only the band is left.
+  EXPECT_FLOAT_EQ(calc_handle_force(100.0f, 0.0f, 1.0f, 0.5f, 2.0f, 0.0f), 4.0f);
+}
+
+struct ScaleDrag {
+  float rpm;
+  float rpm_rate;  // the rate of change the stream measured during the pull, rpm per second
+  float newtons;   // what the luggage scale read for the same pull
+};
+
+// The nine drags model.md §14 fitted the inertia and the parasitic torque from. The firmware has
+// to reproduce them from its own constants, which is what says the fit made it in unbroken.
+static constexpr std::array<ScaleDrag, 9> SCALE_DRAGS{
+    ScaleDrag{34.7f, 2.7f, 26.5f},   ScaleDrag{39.7f, 6.4f, 38.3f},    ScaleDrag{34.5f, 5.1f, 33.4f},
+    ScaleDrag{85.9f, 47.2f, 121.6f}, ScaleDrag{107.5f, 29.7f, 135.4f}, ScaleDrag{95.8f, 35.9f, 131.5f},
+    ScaleDrag{91.4f, 34.3f, 124.6f}, ScaleDrag{82.6f, 33.0f, 112.8f},  ScaleDrag{85.4f, 26.1f, 114.8f},
+};
+
+TEST(CalcHandleForce, ReproducesTheNineLuggageScaleDrags) {
+  for (const ScaleDrag &pull : SCALE_DRAGS) {
+    const float computed = calc_handle_force(pull.rpm, pull.rpm_rate, DEFAULT_INERTIA, DEFAULT_DRUM_RADIUS,
+                                             DEFAULT_PARASITIC_TORQUE, DEFAULT_DRAG_SCALE);
+    const float error = 100.0f * (computed - pull.newtons) / pull.newtons;
+    std::printf("%6.1f rpm %+7.1f rpm/s -> %7.1f N, the scale read %7.1f N, error %+5.1f %%\n", pull.rpm, pull.rpm_rate,
+                computed, pull.newtons, error);
+    EXPECT_NEAR(computed, pull.newtons, 0.2f * pull.newtons) << "at " << pull.rpm << " rpm";
+  }
+}
 
 // --- calc_strokes_per_minute ---
 
@@ -158,26 +216,27 @@ TEST(TrapezoidIntegrator, ResetClearsTheAccumulator) {
 
 TEST(FormatCurveJson, WritesTheDocumentedFields) {
   char buf[CURVE_JSON_MAX_LEN];
-  const size_t len = format_curve_json(buf, sizeof(buf), 12, 850, 250, 95.2f, 400, false);
-  EXPECT_EQ(len, 56u);
-  EXPECT_EQ(std::string(buf, len), R"({"p":12,"ms":850,"N":250,"rpm":95.2,"gap":400,"drive":0})");
+  const size_t len = format_curve_json(buf, sizeof(buf), 12, 850, 250, 95.2f, 400, false, 96.4f);
+  EXPECT_EQ(len, 65u);
+  EXPECT_EQ(std::string(buf, len), R"({"p":12,"ms":850,"N":250,"rpm":95.2,"gap":400,"drive":0,"F":96.4})");
 }
 
 TEST(FormatCurveJson, NegativeForceIsKept) {
   char buf[CURVE_JSON_MAX_LEN];
-  format_curve_json(buf, sizeof(buf), 0, 0, -7, 600.0f, 0, true);
-  EXPECT_EQ(std::string(buf), R"({"p":0,"ms":0,"N":-7,"rpm":600.0,"gap":0,"drive":1})");
+  format_curve_json(buf, sizeof(buf), 0, 0, -7, 600.0f, 0, true, -12.5f);
+  EXPECT_EQ(std::string(buf), R"({"p":0,"ms":0,"N":-7,"rpm":600.0,"gap":0,"drive":1,"F":-12.5})");
 }
 
 TEST(FormatCurveJson, WorstCaseFillsTheBufferExactly) {
   char buf[CURVE_JSON_MAX_LEN];
-  const size_t len = format_curve_json(buf, sizeof(buf), UINT32_MAX, UINT32_MAX, INT32_MIN, 59999.9f, UINT32_MAX, true);
+  const size_t len =
+      format_curve_json(buf, sizeof(buf), UINT32_MAX, UINT32_MAX, INT32_MIN, 59999.9f, UINT32_MAX, true, 3.1e9f);
   EXPECT_EQ(len, CURVE_JSON_MAX_LEN - 1);
 }
 
 TEST(FormatCurveJson, TooSmallBufferYieldsNothing) {
   char buf[8];
-  EXPECT_EQ(format_curve_json(buf, sizeof(buf), 12, 850, 250, 95.2f, 400, false), 0u);
+  EXPECT_EQ(format_curve_json(buf, sizeof(buf), 12, 850, 250, 95.2f, 400, false, 96.4f), 0u);
 }
 
 TEST(FormatTargetJson, WritesThePassedSplit) {
@@ -319,6 +378,11 @@ class RowingProbe : public RowingMachine {
   uint32_t stroke_count() const { return this->total_strokes_; }
   float flywheel_rpm() const { return this->avg_rpm_; }
   float measured_rpm() const { return this->raw_rpm_; }
+  float newtons() const { return this->handle_force_; }
+  float wheel_inertia() const { return this->inertia_; }
+  float wheel_torque() const { return this->parasitic_torque_; }
+  float wheel_drum_radius() const { return this->drum_radius_; }
+  float wheel_drag_scale() const { return this->drag_scale_; }
   float raw_speed() const { return this->speed_raw_; }
   bool running() const { return this->is_running_; }
 };
@@ -451,13 +515,13 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
   // The release that opens the session starts the drive, and that is the first sample.
   rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0,"rpm":600.0,"gap":1000,"drive":1})");
+  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0,"rpm":600.0,"gap":1000,"drive":1,"F":0.0})");
 
   // The drive ends: the sample carries its pulses and its length, with the force left at
   // zero because the pull is over.
   rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
-  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0,"rpm":560.7,"gap":1600,"drive":1})");
+  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0,"rpm":560.7,"gap":1600,"drive":1,"F":310.4})");
 
   // The release ends: first the marker that opens the new drive, then the first sample of
   // that drive, whose force is positive because the pull is speeding the flywheel up.
@@ -477,7 +541,7 @@ TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
   // The release that opens the session ends a phase, so its marker is never throttled.
   rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0,"rpm":600.0,"gap":1000,"drive":1})");
+  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0,"rpm":600.0,"gap":1000,"drive":1,"F":0.0})");
 
   // The first edge of the drive reports itself. The two that follow inside the 100 ms window
   // would report {"p":2,"ms":50,..} and {"p":3,"ms":80,..} but never reach the text sensor.
@@ -504,7 +568,7 @@ TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
   // phase, so it is delivered unthrottled and reports the whole drive.
   rower.feed_pulse(1600, 107000);
   rower.run_loop(1600);
-  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0,"rpm":560.7,"gap":50,"drive":1})");
+  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0,"rpm":560.7,"gap":50,"drive":1,"F":109.8})");
 }
 
 TEST(RowingPhase, ReleasePulsesAreStreamedToo) {
@@ -652,6 +716,108 @@ TEST(RowingSettings, ConstructorFloorsThePeriodsAndClampsTheMagnetCount) {
   EXPECT_EQ(many.magnet_count(), MAX_MAGNETS);
   EXPECT_EQ(many.filter_us(), 5000u);
   EXPECT_EQ(many.timeout_us(), 900000000u);  // the schema's 15 minute ceiling
+}
+
+TEST(RowingSettings, CalibrationSettersClampToTheSchemaRanges) {
+  RowingProbe rower;
+  EXPECT_FLOAT_EQ(rower.wheel_inertia(), DEFAULT_INERTIA);
+  EXPECT_FLOAT_EQ(rower.wheel_torque(), DEFAULT_PARASITIC_TORQUE);
+  EXPECT_FLOAT_EQ(rower.wheel_drum_radius(), DEFAULT_DRUM_RADIUS);
+  EXPECT_FLOAT_EQ(rower.wheel_drag_scale(), DEFAULT_DRAG_SCALE);
+
+  // The drum radius floor also keeps the force's division safe.
+  rower.set_inertia(-1.0f);
+  rower.set_parasitic_torque(-1.0f);
+  rower.set_drum_radius(0.0f);
+  rower.set_drag_scale(-1.0f);
+  EXPECT_FLOAT_EQ(rower.wheel_inertia(), MIN_INERTIA);
+  EXPECT_FLOAT_EQ(rower.wheel_torque(), MIN_PARASITIC_TORQUE);
+  EXPECT_FLOAT_EQ(rower.wheel_drum_radius(), MIN_DRUM_RADIUS);
+  EXPECT_FLOAT_EQ(rower.wheel_drag_scale(), MIN_DRAG_SCALE);
+
+  rower.set_inertia(100.0f);
+  rower.set_parasitic_torque(100.0f);
+  rower.set_drum_radius(100.0f);
+  rower.set_drag_scale(100.0f);
+  EXPECT_FLOAT_EQ(rower.wheel_inertia(), MAX_INERTIA);
+  EXPECT_FLOAT_EQ(rower.wheel_torque(), MAX_PARASITIC_TORQUE);
+  EXPECT_FLOAT_EQ(rower.wheel_drum_radius(), MAX_DRUM_RADIUS);
+  EXPECT_FLOAT_EQ(rower.wheel_drag_scale(), MAX_DRAG_SCALE);
+}
+
+// --- drive force ---
+
+TEST(RowingForce, ACoastReportsNoNewtons) {
+  // A wheel spun by hand and left alone: the flywheel turns and slows, but the cord is not
+  // engaged, so there is no handle force at all and every stream sample says zero newtons.
+  RowingProbe rower(1, TEST_FILTER_US, TEST_TIMEOUT_US, 0.0f);
+  text_sensor::TextSensor curve;
+  sensor::Sensor force;
+  rower.set_curve_sensor(&curve);
+  rower.set_force_sensor(&force);
+
+  uint32_t now_ms = 0;
+  for (const uint32_t width_us : {200000u, 250000u, 300000u, 400000u}) {
+    now_ms += width_us / MICROSECONDS_PER_MILLISECOND;
+    rower.feed_pulse(now_ms, width_us);
+    rower.run_loop(now_ms);
+    EXPECT_EQ(stream_value(curve.get_state(), R"("F":)"), "0.0");
+    EXPECT_FLOAT_EQ(rower.newtons(), 0.0f);
+  }
+
+  // The force entity is published with the rest of the stroke statistics, and a stopped
+  // flywheel leaves it at zero rather than at the last pull.
+  rower.run_loop(now_ms + 6000);
+  EXPECT_FALSE(rower.running());
+  EXPECT_FLOAT_EQ(force.get_state(), 0.0f);
+}
+
+TEST(RowingForce, RisesThroughADrive) {
+  // Four pulses of one drive, the flywheel accelerating all the way. Each sample carries more
+  // newtons than the one before it; the first is zero because a drive's own rpm has just started.
+  RowingProbe rower(1, TEST_FILTER_US, TEST_TIMEOUT_US, 0.0f);
+  text_sensor::TextSensor curve;
+  rower.set_curve_sensor(&curve);
+
+  float previous_newtons = -1.0f;
+  uint32_t now_ms = 1000;
+  for (const uint32_t width_us : {100000u, 90000u, 80000u, 70000u}) {
+    rower.feed_pulse(now_ms, width_us);
+    rower.run_loop(now_ms);
+    const std::string field = stream_value(curve.get_state(), R"("F":)");
+    ASSERT_FALSE(field.empty());
+    const float reported = std::strtof(field.c_str(), nullptr);
+    EXPECT_GT(reported, previous_newtons) << "at " << now_ms << " ms";
+    previous_newtons = reported;
+    now_ms += 150;
+  }
+  EXPECT_GT(previous_newtons, 0.0f);
+}
+
+TEST(RowingForce, TheDecelerationClampDoesNotLiftIt) {
+  // The same pulse train on two machines, one with the clamp off and one with it on. The clamped
+  // one reports a much higher rpm for the same raw pulses, yet the newtons are identical: the
+  // force is computed from the raw rate, which is what the physics was fitted against.
+  RowingProbe free(1, TEST_FILTER_US, TEST_TIMEOUT_US, 0.0f);
+  RowingProbe clamped(1);
+  text_sensor::TextSensor free_curve;
+  text_sensor::TextSensor clamped_curve;
+  free.set_curve_sensor(&free_curve);
+  clamped.set_curve_sensor(&clamped_curve);
+
+  for (RowingProbe *rower : {&free, &clamped}) {
+    rower->feed_pulse(1000, 100000);  // 600 rpm, opens the spell and its drive
+    rower->run_loop(1000);
+    rower->feed_pulse(2000, 1000000);  // 60 rpm for the same one second gap
+    rower->run_loop(2000);
+  }
+
+  EXPECT_NEAR(free.measured_rpm(), clamped.measured_rpm(), 0.01f);
+  EXPECT_NEAR(free.flywheel_rpm(), 60.0f, 0.01f);
+  EXPECT_GT(clamped.flywheel_rpm(), 400.0f);
+  EXPECT_GT(free.newtons(), 0.0f);
+  EXPECT_FLOAT_EQ(free.newtons(), clamped.newtons());
+  EXPECT_EQ(stream_value(free_curve.get_state(), R"("F":)"), stream_value(clamped_curve.get_state(), R"("F":)"));
 }
 
 TEST(RowingPhase, ResetClearsTheSessionWithoutBreakingStrokeCounts) {

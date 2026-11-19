@@ -112,6 +112,8 @@ void RowingMachine::handle_running_() {
                             true);
   }
 
+  this->update_handle_force_();
+
   const bool driving = this->is_drive_phase_;
   if (driving) {
     this->handle_drive_phase_();
@@ -153,6 +155,8 @@ void RowingMachine::handle_stopped_() {
   this->rpm_filter_.reset();
   this->speed_filter_.reset();
   this->power_filter_.reset();
+  this->force_rpm_filter_.reset();
+  this->handle_force_ = 0.0f;
   this->last_avg_rpm_ = 0.0f;
   this->last_clamped_rpm_ = 0.0f;
   // The flywheel came to rest at the last pulse, so the silence up to this pass earns the
@@ -162,6 +166,7 @@ void RowingMachine::handle_stopped_() {
   this->set_release_phase_(false);
   this->publish_speed_();
   this->publish_power_();
+  this->publish_force_();
   this->publish_totals_();
   this->publish_integrals_();
   this->release_in_ms_ = 0;
@@ -197,6 +202,9 @@ void RowingMachine::handle_release_phase_() {
   if (this->avg_rpm_ > this->last_avg_rpm_ && duration_ms > MIN_RELEASE_DURATION_MS) {
     this->set_release_phase_(false);
     this->set_drive_phase_(true);
+    // The pull starts here: the force is differentiated from the drive's own rpm, not from the
+    // decaying tail of the release before it.
+    this->force_rpm_filter_.reset();
     if (this->curve_enabled_) {
       this->publish_curve_(0, 0, 0);
     }
@@ -237,6 +245,24 @@ void RowingMachine::update_power_raw_(float power, uint32_t now_ms, bool smooth)
     this->power_filter_.apply(power, now_ms);
   }
   this->work_integrator_.update(power, now_ms);
+}
+
+void RowingMachine::update_handle_force_() {
+  if (!this->is_drive_phase_) {
+    this->handle_force_ = 0.0f;
+    return;
+  }
+  // A pulse spans only a quarter turn at the live magnet count, so its rpm jumps about the rate of
+  // the stroke it belongs to; differentiating the smoothed value keeps that pulse noise out of the
+  // newtons, and costs about FORCE_SMOOTHING_MS of lag on the figure.
+  const float last_smoothed_rpm = this->force_rpm_filter_.value();
+  const float smoothed_rpm = this->force_rpm_filter_.apply(this->raw_rpm_, this->edge_ms_);
+  const float rpm_rate = (std::isnan(last_smoothed_rpm) || this->edge_delta_t_ms_ == 0)
+                             ? 0.0f
+                             : (smoothed_rpm - last_smoothed_rpm) * static_cast<float>(MILLISECONDS_PER_SECOND) /
+                                   static_cast<float>(this->edge_delta_t_ms_);
+  this->handle_force_ = calc_handle_force(smoothed_rpm, rpm_rate, this->inertia_, this->drum_radius_,
+                                          this->parasitic_torque_, this->drag_scale_);
 }
 
 void RowingMachine::update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter) {
@@ -287,6 +313,7 @@ void RowingMachine::publish_all_() {
   this->publish_speed_();
   this->publish_integrals_();
   this->publish_power_();
+  this->publish_force_();
   this->publish_stroke_stats_();
 }
 
@@ -309,6 +336,14 @@ void RowingMachine::publish_power_() {
 #ifdef USE_SENSOR
   if (this->power_out_ != nullptr) {
     this->power_out_->publish_state(this->power_raw_ > 0.0f ? this->power_filter_.value() : 0.0f);
+  }
+#endif
+}
+
+void RowingMachine::publish_force_() {
+#ifdef USE_SENSOR
+  if (this->force_out_ != nullptr) {
+    this->force_out_->publish_state(this->handle_force_);
   }
 #endif
 }
@@ -380,7 +415,7 @@ void RowingMachine::publish_curve_(uint32_t pulses, uint32_t duration_ms, int32_
   }
   char buf[CURVE_JSON_MAX_LEN];
   const size_t len = format_curve_json(buf, sizeof(buf), pulses, duration_ms, force, this->raw_rpm_,
-                                       this->edge_delta_t_ms_, this->is_drive_phase_);
+                                       this->edge_delta_t_ms_, this->is_drive_phase_, this->handle_force_);
   if (len > 0) {
     this->curve_out_->publish_state(buf, len);
   }
@@ -404,6 +439,9 @@ void RowingMachine::publish_initial_states_() {
   }
   if (this->power_out_ != nullptr) {
     this->power_out_->publish_state(0.0f);
+  }
+  if (this->force_out_ != nullptr) {
+    this->force_out_->publish_state(0.0f);
   }
   if (this->distance_out_ != nullptr) {
     this->distance_out_->publish_state(0.0f);
@@ -430,6 +468,7 @@ void RowingMachine::reset() {
   this->rpm_filter_.reset();
   this->speed_filter_.reset();
   this->power_filter_.reset();
+  this->force_rpm_filter_.reset();
   this->drive_length_filter_.reset();
   this->release_length_filter_.reset();
   this->distance_integrator_.reset();
@@ -452,6 +491,7 @@ void RowingMachine::reset() {
     this->release_in_rpm_ = this->avg_rpm_;
     this->has_valid_stroke_ = false;
     this->publish_state(true);
+    this->handle_force_ = 0.0f;
     const bool driving = this->is_drive_phase_;
     this->set_drive_phase_(driving);
     this->set_release_phase_(!driving);
@@ -484,6 +524,10 @@ void RowingMachine::dump_config() {
                 this->timeout_us_ / MICROSECONDS_PER_MILLISECOND);
   ESP_LOGCONFIG(TAG, "  Speed magic: %.4f", this->speed_magic_);
   ESP_LOGCONFIG(TAG, "  Power magic: %.4f", this->power_magic_);
+  ESP_LOGCONFIG(TAG,
+                "  Drive force: inertia %.2f kg m^2, drum radius %.3f m, parasitic torque %.2f N m, "
+                "coast scale %.2f",
+                this->inertia_, this->drum_radius_, this->parasitic_torque_, this->drag_scale_);
   if (this->max_deceleration_ > 0.0f) {
     ESP_LOGCONFIG(TAG, "  Max deceleration factor: %.6f", this->max_deceleration_);
   } else {
