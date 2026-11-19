@@ -545,9 +545,12 @@ While the cord is engaged the handle force is fully determined by what the flywh
 `D(omega)` is the coast-down law of §11-§12 and it is *added*, because during a drive the rower pays
 that torque as well as accelerating the wheel. Computed from raw rpm only (`raw_rpm_` in the
 firmware): the deceleration clamp lifts the reported rpm and would corrupt both the rate and the
-table lookup. The rpm is smoothed with a 350 ms exponential average before differentiating, because
-one pulse is only a quarter of a turn at the live magnet count and its raw rpm jumps further than
-the stroke's real rate; the cost is about 350 ms of lag on the newton figure.
+table lookup. The rate is two consecutive raw rpm readings over the exact microsecond interval
+between them (`edge_pulse_width_us_`), with nothing smoothed in front of the differentiation: an
+exponential average there scales the acceleration by (1 - e^(-t/tau)) measured from wherever that
+average last restarted, and the catch - where the force peaks - is the start of that window. At the
+live magnet count the interval between pulses is a quarter of a turn, 100-400 ms, so the rpm change
+across it is the stroke's own acceleration rather than noise to average away.
 
 | constant | yaml key | default | range | where it comes from |
 |---|---|---|---|---|
@@ -580,5 +583,14 @@ The nine drags of §14, recomputed from the firmware's own constants
 | 85.4 | +26.1 | 114.8 | 97.4 | -15.2 % |
 
 All nine inside +/- 20 %: mean signed error -1.5 %, mean absolute 7.3 %, which is the size of the
-scale's own reading error (§14). The figure reaches the stream as `"F"` (one decimal, 0.0 whenever
-the phase is not a drive) and the `force` sensor publishes it with the stroke statistics.
+scale's own reading error (§14).
+
+The same check through the firmware's own pulse path, not just the formula
+(`RowingForce.ARampUpHoldsItsForceFromTheFirstPulse`): a four-magnet wheel taken from 55 to 126 rpm
+at 45 rpm/s, every pulse compared with what the fit predicts at that rpm. Its first reading, 272 ms
+into the drive at 65.3 rpm, reads 121.9 N where the fit says 121.9 N; the smoothed rpm read 35.5 N
+there, and did not reach 90 % of the figure anywhere in that ramp.
+
+The figure reaches the stream as `"F"` (one decimal, unsmoothed, 0.0 whenever the phase is not a
+drive). The `force` sensor publishes the largest reading of the drive that just ended rather than
+the reading of the pulse that ended it - by that pulse the pull is over and the number is a brake.

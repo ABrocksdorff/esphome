@@ -64,7 +64,7 @@ static constexpr float RPM_TO_RAD_PER_S = 0.10471976f;
 // Coast-down rate of the free flywheel in rpm per second, one entry every 25 rpm from 0 to 300.
 // 40-200 rpm is measured on the machine, the rest of the span is extrapolated (model.md §11-§12).
 static constexpr float DRAG_TABLE_STEP_RPM = 25.0f;
-static constexpr std::array<float, 13> DRAG_TABLE_RPM_PER_S{0.0f,  2.3f,  6.5f,   11.9f,  21.6f,  35.5f, 53.3f,
+inline constexpr std::array<float, 13> DRAG_TABLE_RPM_PER_S{0.0f,  2.3f,  6.5f,   11.9f,  21.6f,  35.5f, 53.3f,
                                                             70.0f, 85.0f, 100.8f, 117.5f, 134.9f, 153.0f};
 // A drive or a release must last this long before its rpm change ends the phase.
 static constexpr uint32_t MIN_DRIVE_DURATION_MS = 500;
@@ -88,22 +88,20 @@ static constexpr float DURATION_FILTER_ALPHA = 0.3f;
 // follows it swing the flywheel, so the reading is smoothed over about one stroke cycle.
 static constexpr uint32_t SPEED_SMOOTHING_MS = 5000;
 static constexpr uint32_t POWER_SMOOTHING_MS = 5000;
-// The rpm the drive force is differentiated from is smoothed much shorter: the figure is read
-// pulse by pulse inside one stroke, so a smoothing of a stroke cycle would smear the pull away.
-static constexpr uint32_t FORCE_SMOOTHING_MS = 350;
 // Caps the flywheel pulse stream at about 10 Hz; each sample is a blocking text_sensor send to
 // the native API. The phase boundary samples are deliberately not throttled: they carry the
 // stroke shape.
 // ponytail: fixed rate, a config knob only if someone needs a different one
 static constexpr uint32_t CURVE_MIN_INTERVAL_MS = 100;
-// Worst case for one stream sample is 106 characters: 45 of braces, commas and key names, plus
-// p, ms and gap at their ten digit uint32 extremes, N at its eleven character int32 extreme,
-// rpm at one decimal (seven characters, because the pulse filter floors a gap at 1 ms and
-// 60 000 000 / 1000 is under 60 000 rpm), the drive flag at one, and F at one decimal at the
-// ceiling the schema bounds allow - the smoothed rpm cannot jump more than 60 000 rpm across the
-// 1 ms floor on a gap, so the largest newton figure is 5 kg m^2 * 60 000 rpm/ms * 2*pi/60 /
-// 0.01 m, ten digits before the point. Plus the NUL.
-static constexpr size_t CURVE_JSON_MAX_LEN = 107;
+// Worst case for one stream sample is 107 characters, so the buffer needs 108 with the NUL:
+// 45 of braces, commas and key names; p, ms and gap at ten digits each (the uint32 extremes,
+// unsigned so no sign); N at eleven (INT32_MIN is ten digits and a minus); rpm at seven, because
+// the pulse filter floors a gap at 1 ms and 60 000 000 / 1000 is under 60 000 rpm; the drive flag
+// at one; and F at one decimal, thirteen for its schema ceiling with the minus - a raw rpm under
+// 60 000 can change by that much across the 1 ms gap floor, so the largest figure is
+// 5 kg m^2 * 60 000 000 rpm/s * 2*pi/60 / 0.01 m, about 3.1e9 newtons, ten digits, a point and a
+// decimal, and F is negative whenever the cord is engaged while the wheel is braking.
+static constexpr size_t CURVE_JSON_MAX_LEN = 108;
 // Worst case for the target JSON is 32 characters, so two bytes are spare.
 static constexpr size_t TARGET_JSON_MAX_LEN = 34;
 
@@ -287,7 +285,7 @@ inline float calc_strokes_per_minute(float drive_ms, float release_ms) {
 /// `{"p":..,"ms":..,"N":..,"rpm":..,"gap":..,"drive":0|1,"F":..}`. `p` and `ms` count the pulses and
 /// milliseconds since the phase `drive` names opened, `gap` is the milliseconds since the
 /// previous accepted pulse, `rpm` the rate over that gap before any filtering and `F` the handle
-/// force in newtons, zero outside a drive phase.
+/// force in newtons for that pulse, unsmoothed and zero outside a drive phase.
 /// Returns the number of characters written, or 0 if the buffer was too small.
 inline size_t format_curve_json(char *buf, size_t size, uint32_t pulses, uint32_t duration_ms, int32_t force, float rpm,
                                 uint32_t gap_ms, bool drive, float newtons) {
@@ -424,7 +422,8 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   /// and the readings start again with the first pulse that does.
   void update_speed_raw_(float speed, uint32_t now_ms, bool smooth);
   void update_power_raw_(float power, uint32_t now_ms, bool smooth);
-  /// Recompute the handle force from the pulse being processed; zero outside a drive phase.
+  /// Recompute the handle force from the pulse being processed by differentiating the raw rpm
+  /// against the previous pulse, and keep the drive's peak force for the sensor.
   void update_handle_force_();
   void update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter);
   void init_drag_();
@@ -498,17 +497,18 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   float avg_rpm_{0.0f};
   float last_avg_rpm_{0.0f};
   float last_clamped_rpm_{0.0f};
+  float last_raw_rpm_{0.0f};
   EmaFilter rpm_filter_{RPM_FILTER_ALPHA};
   EmaFilter drag_filter_{DRAG_FILTER_ALPHA};
   TimedEmaFilter speed_filter_{SPEED_SMOOTHING_MS};
   TimedEmaFilter power_filter_{POWER_SMOOTHING_MS};
-  TimedEmaFilter force_rpm_filter_{FORCE_SMOOTHING_MS};
   EmaFilter drive_length_filter_{DURATION_FILTER_ALPHA};
   EmaFilter release_length_filter_{DURATION_FILTER_ALPHA};
   float speed_raw_{0.0f};
   float power_raw_{0.0f};
   float last_power_raw_{0.0f};
-  float handle_force_{0.0f};
+  float handle_force_{0.0f};       // newtons for the pulse being processed
+  float handle_force_peak_{0.0f};  // the largest of those over the drive phase in progress
   TrapezoidIntegrator distance_integrator_{1.0f / MILLISECONDS_PER_SECOND};
   TrapezoidIntegrator work_integrator_{1.0f / MILLISECONDS_PER_HOUR};
 

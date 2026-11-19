@@ -70,6 +70,7 @@ void RowingMachine::loop() {
   this->last_tick_ms_ = now;
   this->last_avg_rpm_ = this->avg_rpm_;
   this->last_clamped_rpm_ = this->clamped_rpm_;
+  this->last_raw_rpm_ = this->raw_rpm_;
   this->last_power_raw_ = this->power_raw_;
   this->last_total_pulses_ = this->total_pulses_at_edge_;
 }
@@ -155,10 +156,11 @@ void RowingMachine::handle_stopped_() {
   this->rpm_filter_.reset();
   this->speed_filter_.reset();
   this->power_filter_.reset();
-  this->force_rpm_filter_.reset();
   this->handle_force_ = 0.0f;
+  this->handle_force_peak_ = 0.0f;
   this->last_avg_rpm_ = 0.0f;
   this->last_clamped_rpm_ = 0.0f;
+  this->last_raw_rpm_ = 0.0f;
   // The flywheel came to rest at the last pulse, so the silence up to this pass earns the
   // session no metres and no watt hours: the totals stop where the pulses did.
   this->update_speed_raw_(0.0f, this->last_tick_ms_, false);
@@ -202,9 +204,8 @@ void RowingMachine::handle_release_phase_() {
   if (this->avg_rpm_ > this->last_avg_rpm_ && duration_ms > MIN_RELEASE_DURATION_MS) {
     this->set_release_phase_(false);
     this->set_drive_phase_(true);
-    // The pull starts here: the force is differentiated from the drive's own rpm, not from the
-    // decaying tail of the release before it.
-    this->force_rpm_filter_.reset();
+    // The pull starts here, so the drive's peak force starts with it.
+    this->handle_force_peak_ = 0.0f;
     if (this->curve_enabled_) {
       this->publish_curve_(0, 0, 0);
     }
@@ -252,17 +253,15 @@ void RowingMachine::update_handle_force_() {
     this->handle_force_ = 0.0f;
     return;
   }
-  // A pulse spans only a quarter turn at the live magnet count, so its rpm jumps about the rate of
-  // the stroke it belongs to; differentiating the smoothed value keeps that pulse noise out of the
-  // newtons, and costs about FORCE_SMOOTHING_MS of lag on the figure.
-  const float last_smoothed_rpm = this->force_rpm_filter_.value();
-  const float smoothed_rpm = this->force_rpm_filter_.apply(this->raw_rpm_, this->edge_ms_);
-  const float rpm_rate = (std::isnan(last_smoothed_rpm) || this->edge_delta_t_ms_ == 0)
-                             ? 0.0f
-                             : (smoothed_rpm - last_smoothed_rpm) * static_cast<float>(MILLISECONDS_PER_SECOND) /
-                                   static_cast<float>(this->edge_delta_t_ms_);
-  this->handle_force_ = calc_handle_force(smoothed_rpm, rpm_rate, this->inertia_, this->drum_radius_,
+  // Two raw rpm readings over the exact microsecond gap between them (loop() already dropped a
+  // pulse with no earlier edge to measure). Smoothing the rpm before this point scales the
+  // acceleration by (1 - exp(-t/tau)) from wherever that smoothing restarted, and the catch - the
+  // start of the drive - is where the force peaks. The constants were fit against raw stream slopes
+  // (model.md §14), so raw slopes are what has to come out.
+  const float rpm_rate = (this->raw_rpm_ - this->last_raw_rpm_) * 1e6f / static_cast<float>(this->edge_pulse_width_us_);
+  this->handle_force_ = calc_handle_force(this->raw_rpm_, rpm_rate, this->inertia_, this->drum_radius_,
                                           this->parasitic_torque_, this->drag_scale_);
+  this->handle_force_peak_ = std::max(this->handle_force_peak_, this->handle_force_);
 }
 
 void RowingMachine::update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter) {
@@ -343,7 +342,9 @@ void RowingMachine::publish_power_() {
 void RowingMachine::publish_force_() {
 #ifdef USE_SENSOR
   if (this->force_out_ != nullptr) {
-    this->force_out_->publish_state(this->handle_force_);
+    // The peak of the drive that just ended: by the pulse that closes it the pull is over, so the
+    // sample of that instant is not the stroke's figure.
+    this->force_out_->publish_state(this->handle_force_peak_);
   }
 #endif
 }
@@ -468,7 +469,8 @@ void RowingMachine::reset() {
   this->rpm_filter_.reset();
   this->speed_filter_.reset();
   this->power_filter_.reset();
-  this->force_rpm_filter_.reset();
+  this->handle_force_ = 0.0f;
+  this->handle_force_peak_ = 0.0f;
   this->drive_length_filter_.reset();
   this->release_length_filter_.reset();
   this->distance_integrator_.reset();
@@ -484,6 +486,9 @@ void RowingMachine::reset() {
     this->rpm_filter_.apply(this->clamped_rpm_);
     this->speed_filter_.seed(this->speed_raw_, this->tick_ms_);
     this->power_filter_.seed(this->power_raw_, this->tick_ms_);
+    // Keep the force's rpm pair continuous across the reset, so the next pulse does not read the
+    // whole of the last rpm as one acceleration.
+    this->last_raw_rpm_ = this->raw_rpm_;
     this->drive_in_ms_ = this->edge_ms_;
     this->drive_in_pulses_ = this->total_pulses_at_edge_;
     this->release_in_ms_ = this->edge_ms_;
@@ -491,7 +496,6 @@ void RowingMachine::reset() {
     this->release_in_rpm_ = this->avg_rpm_;
     this->has_valid_stroke_ = false;
     this->publish_state(true);
-    this->handle_force_ = 0.0f;
     const bool driving = this->is_drive_phase_;
     this->set_drive_phase_(driving);
     this->set_release_phase_(!driving);

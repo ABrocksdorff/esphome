@@ -230,7 +230,7 @@ TEST(FormatCurveJson, NegativeForceIsKept) {
 TEST(FormatCurveJson, WorstCaseFillsTheBufferExactly) {
   char buf[CURVE_JSON_MAX_LEN];
   const size_t len =
-      format_curve_json(buf, sizeof(buf), UINT32_MAX, UINT32_MAX, INT32_MIN, 59999.9f, UINT32_MAX, true, 3.1e9f);
+      format_curve_json(buf, sizeof(buf), UINT32_MAX, UINT32_MAX, INT32_MIN, 59999.9f, UINT32_MAX, true, -3.1e9f);
   EXPECT_EQ(len, CURVE_JSON_MAX_LEN - 1);
 }
 
@@ -379,6 +379,7 @@ class RowingProbe : public RowingMachine {
   float flywheel_rpm() const { return this->avg_rpm_; }
   float measured_rpm() const { return this->raw_rpm_; }
   float newtons() const { return this->handle_force_; }
+  float newtons_peak() const { return this->handle_force_peak_; }
   float wheel_inertia() const { return this->inertia_; }
   float wheel_torque() const { return this->parasitic_torque_; }
   float wheel_drum_radius() const { return this->drum_radius_; }
@@ -517,11 +518,12 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
   rower.run_loop(1000);
   EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0,"rpm":600.0,"gap":1000,"drive":1,"F":0.0})");
 
-  // The drive ends: the sample carries its pulses and its length, with the force left at
-  // zero because the pull is over.
+  // The drive ends: the sample carries its pulses and its length. The interval this pulse
+  // measured took the wheel from 600 to 560.7 rpm, far faster than the 53.3 rpm/s a free wheel
+  // loses at that speed, so the cord is being pulled back and the newtons are negative.
   rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
-  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0,"rpm":560.7,"gap":1600,"drive":1,"F":310.4})");
+  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0,"rpm":560.7,"gap":1600,"drive":1,"F":-393.9})");
 
   // The release ends: first the marker that opens the new drive, then the first sample of
   // that drive, whose force is positive because the pull is speeding the flywheel up.
@@ -536,7 +538,9 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
 TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
   RowingProbe rower;
   text_sensor::TextSensor curve;
+  sensor::Sensor force;
   rower.set_curve_sensor(&curve);
+  rower.set_force_sensor(&force);
 
   // The release that opens the session ends a phase, so its marker is never throttled.
   rower.feed_pulse(1000, 100000);
@@ -568,7 +572,15 @@ TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
   // phase, so it is delivered unthrottled and reports the whole drive.
   rower.feed_pulse(1600, 107000);
   rower.run_loop(1600);
-  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0,"rpm":560.7,"gap":50,"drive":1,"F":109.8})");
+  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0,"rpm":560.7,"gap":50,"drive":1,"F":-393.9})");
+
+  // The entity reports the peak of the drive that just closed, not that closing sample: the pull
+  // held the wheel at a steady 600 rpm, which is a coast-rate force of 310 N, and the last sample
+  // alone would read a hard brake.
+  const float steady = calc_handle_force(600.0f, 0.0f, DEFAULT_INERTIA, DEFAULT_DRUM_RADIUS, DEFAULT_PARASITIC_TORQUE,
+                                         DEFAULT_DRAG_SCALE);
+  EXPECT_NEAR(force.get_state(), steady, 0.01f);
+  EXPECT_GT(force.get_state(), 0.0f);
 }
 
 TEST(RowingPhase, ReleasePulsesAreStreamedToo) {
@@ -794,6 +806,57 @@ TEST(RowingForce, RisesThroughADrive) {
   EXPECT_GT(previous_newtons, 0.0f);
 }
 
+TEST(RowingForce, ARampUpHoldsItsForceFromTheFirstPulse) {
+  // Four magnets, so the wheel reports a pulse every quarter turn and the component differentiates
+  // two consecutive raw readings over the interval between them. A drive's opening pulse carries
+  // no force of its own, so the first reading comes one pulse later.
+  //
+  // The train is a flywheel taken up through the 45 rpm/s slope the fit of model.md 14 was made
+  // against, and every reading must land on the newtons that fit predicts - including the first
+  // one, a couple of hundred milliseconds into the drive. Smoothing the rpm over a stroke cycle
+  // read 29 per cent of the figure there and never more than 90 per cent further up. A wheel at
+  // rest sends no pulses, so the spell starts at 55 rpm; the 5 s stop timeout would have called
+  // anything slower a stopped machine anyway.
+  RowingProbe rower(4, TEST_FILTER_US, TEST_TIMEOUT_US, 0.0f);
+  text_sensor::TextSensor curve;
+  rower.set_curve_sensor(&curve);
+  constexpr float ramp_rpm_per_s = 45.0f;
+  // Microseconds per quarter turn at one rpm: 60 minutes in microseconds, over the magnet count.
+  const double us_per_rpm = 60000000.0 / static_cast<double>(rower.magnet_count());
+
+  uint32_t now_ms = 1000;
+  float target_rpm = 55.0f;
+  float last_expected = 0.0f;
+  for (int pulse = 0; pulse < 11; pulse++) {
+    const uint32_t width_us = static_cast<uint32_t>(std::lround(us_per_rpm / target_rpm));
+    rower.feed_pulse(now_ms, width_us);
+    rower.run_loop(now_ms);
+    // The next target keeps the slope at ramp_rpm_per_s across that interval.
+    target_rpm =
+        0.5f *
+        static_cast<float>(target_rpm + std::sqrt(target_rpm * target_rpm + 4.0f * ramp_rpm_per_s * us_per_rpm / 1e6f));
+    now_ms += width_us / 1000;
+    if (pulse == 0) {
+      continue;
+    }
+    const std::string field = stream_value(curve.get_state(), R"("F":)");
+    ASSERT_FALSE(field.empty()) << "no stream sample at pulse " << pulse;
+    const float expected = calc_handle_force(rower.measured_rpm(), ramp_rpm_per_s, DEFAULT_INERTIA, DEFAULT_DRUM_RADIUS,
+                                             DEFAULT_PARASITIC_TORQUE, DEFAULT_DRAG_SCALE);
+    const float reported = std::strtof(field.c_str(), nullptr);
+    EXPECT_NEAR(reported, expected, 0.2f * std::fabs(expected))
+        << "sample " << pulse << " at " << rower.measured_rpm() << " rpm, "
+        << stream_value(curve.get_state(), "\"ms\":") << " ms into the drive";
+    last_expected = expected;
+    if (pulse == 1) {
+      // this is the reading near the catch, where the bias did its damage
+      EXPECT_LT(std::strtof(stream_value(curve.get_state(), R"("ms":)").c_str(), nullptr), 300.0f);
+    }
+  }
+  // The force rises the whole way up the ramp, so the drive's peak is its last reading.
+  EXPECT_NEAR(rower.newtons_peak(), last_expected, 0.2f * std::fabs(last_expected));
+}
+
 TEST(RowingForce, TheDecelerationClampDoesNotLiftIt) {
   // The same pulse train on two machines, one with the clamp off and one with it on. The clamped
   // one reports a much higher rpm for the same raw pulses, yet the newtons are identical: the
@@ -815,7 +878,9 @@ TEST(RowingForce, TheDecelerationClampDoesNotLiftIt) {
   EXPECT_NEAR(free.measured_rpm(), clamped.measured_rpm(), 0.01f);
   EXPECT_NEAR(free.flywheel_rpm(), 60.0f, 0.01f);
   EXPECT_GT(clamped.flywheel_rpm(), 400.0f);
-  EXPECT_GT(free.newtons(), 0.0f);
+  // 600 to 60 rpm in one revolution is a hard brake on any machine, so both report negative
+  // newtons; what the clamp must not do is change the figure.
+  EXPECT_LT(free.newtons(), 0.0f);
   EXPECT_FLOAT_EQ(free.newtons(), clamped.newtons());
   EXPECT_EQ(stream_value(free_curve.get_state(), R"("F":)"), stream_value(clamped_curve.get_state(), R"("F":)"));
 }
