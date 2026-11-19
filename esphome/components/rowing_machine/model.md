@@ -13,20 +13,20 @@ has not been confirmed on the real machine.
 
 | # | Item | Value | How to measure |
 |---|------|-------|----------------|
-| H1 | Drive type: cord/chain + one-way clutch (freewheel)? | ⬜ | Look at the sprocket: does the wheel keep turning when the handle comes back? |
-| H2 | Paddle wheel: outer radius `r_o` (m) | ⬜ | Tape measure |
-| H3 | Paddle wheel: inner radius `r_i` (m) (hub, no blade) | ⬜ | Tape measure |
-| H4 | Number of blades `N_b` | ⬜ | Count |
-| H5 | Blade shape, area of one blade `A_b` (m²), radius of its centre `r_b` (m) | ⬜ | Trace and weigh off paper, or width × length |
-| H6 | Tank: inner radius `R_t` (m) | ⬜ | Tape measure |
-| H7 | Tank: water depth `h` (m), water volume `V` (m³) | ⬜ | Know the fill line; `V = π R_t² h` if the tank is cylindrical |
-| H8 | Baffles or any flow restriction in the tank? | ⬜ | Look. A baffle changes the model a lot (see §6) |
-| H9 | Sprocket / drive radius `r_s` (m) — where the cord force becomes torque | ⬜ | Measure the groove diameter the cord rides in |
-| H10 | Gear ratio wheel : sprocket (`1` = same shaft) | ⬜ | Count teeth, or turns |
+| H1 | Drive type: cord/chain + one-way clutch (freewheel)? | cord, the flywheel keeps turning| Look at the sprocket: does the wheel keep turning when the handle comes back? |
+| H2 | Paddle wheel: outer radius `r_o` (m) | 0,27m| Tape measure |
+| H3 | Paddle wheel: inner radius `r_i` (m) (hub, no blade) | 0,14m | Tape measure |
+| H4 | Number of blades `N_b` | 2| Count |
+| H5 | Blade shape, area of one blade `A_b` (m²), radius of its centre `r_b` (m) | 0,12x0,16m | Trace and weigh off paper, or width × length |
+| H6 | Tank: inner radius `R_t` (m) | 0,3m | Tape measure |
+| H7 | Tank: water depth `h` (m), water volume `V` (m³) | 0,055m | Know the fill line; `V = π R_t² h` if the tank is cylindrical |
+| H8 | Baffles or any flow restriction in the tank? | no | Look. A baffle changes the model a lot (see §6) |
+| H9 | Sprocket / drive radius `r_s` (m) — where the cord force becomes torque | 0,05m | Measure the groove diameter the cord rides in |
+| H10 | Gear ratio wheel : sprocket (`1` = same shaft) | 1 | Count teeth, or turns |
 | H11 | Magnets on the wheel `magnets` | ✅ schema, 1–64 | already configured |
 | H12 | Sensor: reed switch / Hall, and the pulse polarity (low = magnet past?) | ❓ the code counts a pulse on a **long-enough low** level after a valid high | check the datasheet |
 | H13 | Rotating masses on the wheel shaft: wheel material, flywheel? | ⬜ | see D1 for a way to measure the whole shaft inertia without a CAD model |
-| H14 | Handle/cord mass, and does the cord stretch? | ⬜ | only needed for the force model in §9 |
+| H14 | Handle/cord mass, and does the cord stretch? | no | only needed for the force model in §9 |
 
 ### Wheel travel per revolution
 
@@ -34,9 +34,9 @@ has not been confirmed on the real machine.
 1.727876 m/rev`, i.e. it assumes a 0.55 m wheel and one revolution of boat travel per wheel
 revolution.
 
-- ⬜ Actual wheel circumference: `C = 2π r_o` = ____ m.
+- ⬜ Actual wheel circumference: `C = 2π r_o` = ____ m. <- It is, see numbers above
 - ⬜ Does `speed_magic` mean the geometric circumference, or a fitted value that makes the
-  reported split match a real boat / a reference erg? (C2's `m/rev` is a fitted value.) → ____
+  reported split match a real boat / a reference erg? (C2's `m/rev` is a fitted value.) → a fitted to match real boat
 
 ---
 
