@@ -432,3 +432,35 @@ points they give (`v` = deceleration in rpm/s):
   recorder's log handler did not match this aioesphomeapi packet shape and captured nothing.
 
 Next: E3 (known-mass drop) pins `I_p`; only then do `a` and `b` become torques.
+
+## 12. Swirl test and a steady piece (same evening, after fixing the log capture)
+
+The tank is sealed, so the swirl cannot be imposed by hand. It is imposed by the machine:
+coast immediately after a 2-minute piece (water at maximum swirl, surface churning) versus
+coast after 3-5 minutes of stillness. Deceleration measured from the raw stream, at equal rpm:
+
+| rpm | calm | calm | calm | **post-row swirl** | after pull |
+|-----|------|------|------|--------------------|------------|
+| 160 | 63.2 | 59.2 | 61.5 | **64.1** | 59.7 |
+| 120 | 34.2 | 32.0 | 31.6 | **33.2** | 31.3 |
+| 80  | 13.1 | 13.0 | 13.1 | **13.3** | 13.1 |
+| 40  | 5.0  | 4.5  | 4.7  | n/a     | 4.8 |
+
+rpm per second, five coasts, sessions 80 minutes apart. At 80 rpm the spread is 1 %; at 160 rpm
+it is 4 %. **A tank of water that is already turning drags the wheel down exactly as hard as the
+same water at rest.** The two-body / whole-tank vortex model in §5 does not explain coast-down and
+should not be used for it; it survives only as a bound on how much energy the water can hold.
+Deceleration is strongly rpm-dependent, exponent 1.5 at low rpm rising past 2 near 160 rpm —
+consistent with the mixed `a*omega + b*omega^2` law of §11 plus extra loss at high rpm
+(splash: the sealed chamber lets a blade pile water up in front of it).
+
+The 2-minute piece: 34 strokes, 17.1-18.1 strokes/min, peak rpm climbing 195 to 213-220 over the
+first ten strokes then flat, release-end rpm steady at 102-108, release length 2.4-2.6 s. The
+firmware's drag reading stayed 264-297 over the whole piece, +/- 6 %. In the earlier piece the same
+reading drifted 254 to 301 while the stroke rate climbed. So the drag reading is a faithful proxy
+for how hard the stroke was, and the earlier drift was the rower, not the machine.
+
+The deceleration clamp is active during every release. The log shows 108 warnings in this session,
+for example `rpm 105.6 below drag floor 106.6, clamping`. The stream carries the raw value so the
+measurements above are clean, but the speed and power the firmware reports during a release are
+lifted by the clamp. A/B test of the clamp during rowing is still outstanding.
