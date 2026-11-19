@@ -254,10 +254,15 @@ should trend down over a long piece. That is physics, not a fault. `⬜` Measure
 steady rate, log `drag` — start value ____ , end value ____ , shape (monotone / noisy /
 plateau) ____.
 
-**(d) The deceleration floor silently switches itself off.** `clamp_rpm_` floors rpm at
-`max_deceleration · rpm · exp(λ Δt)` — single body and exponential. The swirl makes the true
-decay flatter than that, so the floor sits above the real curve and never bites; the guard that
-is meant to catch a missed pulse stops working as the vortex builds.
+**(d) The deceleration floor can compound.** `clamp_rpm_` floors rpm at
+`max_deceleration · rpm · exp(λ Δt)` — single body and exponential — with `λ` the average over
+the whole spell. It does bite on a real fast drop (a host test lifts 560.7 to ≈588 rpm). Two
+problems: the assumed shape is wrong (§6a) and the `λ` it uses is taken from the flattest part
+of the release, so it is already too small in magnitude. A too-small `|λ|` puts the floor close
+to the previous rpm, ordinary deceleration gets lifted towards it, and because the lifted rpm
+feeds the next release measurement the drift can compound until the flywheel looks frictionless.
+`⬜` Observable that separates this from (c): over one long steady piece, does the reported
+`drag` fall (swirl physics, (c)) or climb (clamp compounding)? ____
 
 **(e) The curve stream's `N` field is not a force.** `curve_force_` is
 `(P_now − P_prev)/Δt_ms · 1000`, i.e. watts per second. A newton needs either `F = τ_d/r_s`
@@ -303,20 +308,49 @@ single `k` cannot fit both, the boat law needs the linear term (§9, option 3).
 
 ---
 
-## 8. Instrumentation gaps that block the above
+## 8. Instrumentation
 
-The model cannot be identified with what the component emits today:
+Gaps 1-3 are closed on this branch (commit "Stream a sample for every flywheel pulse"): the text
+sensor registered under `text_sensor:` now emits one sample per accepted pulse, in every phase,
+including a hand-spun coast where the phase machine never transitions, capped at one sample per
+100 ms.
 
-1. **No release samples.** The curve stream only runs during the drive
-   (`handle_drive_phase_`); the release is the phase that carries `c` and `ω_w`. Needs a per-pulse
-   dump through the whole stroke: `{"ms":…, "rpm":…, "drive":0|1}`.
-2. **Filtered rpm only.** `avg_rpm` (EMA `α = 0.6` per pulse) is what the drag calculation uses;
-   for a decay fit the raw per-gap rpm is wanted.
-3. **Endpoints only.** Two samples per release, where a two-parameter fit needs three or more.
-4. **`ω_w` is invisible.** The cheapest proxy available is the rpm just before the drive starts
-   (the paddle has been coasting for the whole release), which underestimates the swirl.
-   `⬜` Is there any way to measure the water directly — a float, a second reed switch on a
-   loose paddle, a dye stripe on the tank wall? ____
+```
+{"p":2,"ms":420,"N":1850,"rpm":272.7,"gap":220,"drive":0}
+```
+
+| field | unit | meaning |
+|---|---|---|
+| `p` | pulses | pulses since the phase named by `drive` opened |
+| `ms` | ms | time since that phase opened, measured between accepted pulses (in a cold coast it counts from boot) |
+| `N` | **W/s, not newtons** | `(P_now − P_prev)/gap × 1000`, from the filtered model — ignore it for the fits (§6e) |
+| `rpm` | rev/min | **raw** over this gap: `60 000 000 / (pulse_width_us × magnets)`, before the EMA and before the clamp. True instant is the middle of the gap → shift each sample back by `gap/2` |
+| `gap` | ms (1 ms resolution) | time from the previous accepted pulse, the same interval `rpm` covers. Elapsed time = `t₀ + Σ gap`, so x has ±1 ms per sample |
+| `drive` | 0/1 | 1 = drive, 0 = release. The pulse that flips a phase sends the boundary marker instead of a stream sample, and that marker carries the same `rpm`/`gap`/`drive` |
+
+To log it, register the stream text sensor (registering it is what turns the stream on):
+
+```yaml
+text_sensor:
+  - platform: rowing_machine
+    force_curve:
+      name: Flywheel stream
+```
+
+and for E1 raise the component's `timeout` (schema allows up to 15 minutes) so a slow coast is not
+cut off as a stop. Then `esphome logs` and keep the lines containing `{"p":`.
+
+Fits straight off those fields:
+
+- **E1**: plot `1/(rpm − rpm_w_guess)` against `Σ gap`. The slope is `c/I_p`; the flat tail of
+  the coast is `rpm_w`.
+- **E2**: stroke by stroke, the rpm minimum just before each drive is the `rpm_w` proxy — it
+  underestimates the swirl (the paddle has been coasting the whole release), but its *trend* over
+  10 minutes is the spin-up curve.
+
+4. **`ω_w` still has no direct measurement.** Everything above infers it from the paddle.
+   `⬜` Any way to see the water itself — a float, a second reed switch on a loose paddle, a dye
+   stripe on the tank wall? ____
 
 ---
 
