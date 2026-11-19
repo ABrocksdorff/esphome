@@ -37,6 +37,11 @@ static constexpr uint32_t MIN_FILTER_US = MICROSECONDS_PER_MILLISECOND;
 static constexpr uint32_t MIN_TIMEOUT_US = MICROSECONDS_PER_MILLISECOND;
 static constexpr uint8_t MIN_MAGNETS = 1;
 static constexpr uint8_t MAX_MAGNETS = 64;  // the schema limit in __init__.py
+// The runtime magic setters clamp to the bounds cv.float_range validates in __init__.py.
+static constexpr float MIN_SPEED_MAGIC = 1.0f;
+static constexpr float MAX_SPEED_MAGIC = 3.0f;
+static constexpr float MIN_POWER_MAGIC = 1.0f;
+static constexpr float MAX_POWER_MAGIC = 5.0f;
 // A drive or a release must last this long before its rpm change ends the phase.
 static constexpr uint32_t MIN_DRIVE_DURATION_MS = 500;
 static constexpr uint32_t MIN_RELEASE_DURATION_MS = 750;
@@ -275,6 +280,14 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void set_high_freq_loop(bool high_freq_loop) { this->high_freq_loop_ = high_freq_loop; }
   /// Turning the curve stream on does nothing until a curve output is registered.
   void set_force_curve(bool force_curve) { this->curve_enabled_ = force_curve; }
+  /// Values outside the schema range are clamped; readings already recorded keep the
+  /// factor that was in force when they were taken.
+  void set_speed_magic(float speed_magic) {
+    this->speed_magic_ = std::clamp(speed_magic, MIN_SPEED_MAGIC, MAX_SPEED_MAGIC);
+  }
+  void set_power_magic(float power_magic) {
+    this->power_magic_ = std::clamp(power_magic, MIN_POWER_MAGIC, MAX_POWER_MAGIC);
+  }
 
   void set_drive_sensor(binary_sensor::BinarySensor *sensor) { this->drive_out_ = sensor; }
   void set_release_sensor(binary_sensor::BinarySensor *sensor) { this->release_out_ = sensor; }
@@ -349,8 +362,8 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   const uint32_t filter_us_;
   const uint32_t timeout_us_;
   const uint8_t magnets_;
-  const float speed_magic_;
-  const float power_magic_;
+  float speed_magic_;
+  float power_magic_;
   const float max_deceleration_;  // 0 turns the deceleration clamp off
   const bool filter_rpm_;
   bool high_freq_loop_{false};
