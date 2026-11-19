@@ -176,10 +176,14 @@ Upper bound for `I_w` if the whole tank rotated as a solid body (`m_w = ρV`):
 I_w ≤ ½ m_w R_t²
 ```
 
-The real swirl is not a solid body, so `I_w,eff` is a fitted number, not the bound. Put both in
-so the fitted value can be compared with it.
+Only part of each blade's arc is under water: with `h = 0.055 m` against `r_o = 0.27 m` the
+wetted arc is `2·acos((r_o − h)/r_o) = 74.4°`, i.e. **21 % of the revolution**. So `c` above has
+to be scaled by that fraction, and the torque arrives as one sharp pulse per blade per
+revolution rather than continuously. Tip speed is 2.8 m/s at 100 rpm and 5.7 m/s at 200 rpm,
+against 55 mm of water — splashing is not a corner case.
 
-`⬜` `c` from geometry ≈ ____ kg m², `I_w` upper bound ≈ ____ kg m².
+`✅` `c` from blade geometry fully immersed 0.10–0.33 kg m²; with the 21 % wetted arc
+**0.02–0.07 kg m²**. `✅` `I_w` solid-body bound = ½ · 15.6 kg · 0.30² = **0.70 kg m²**.
 
 ### 5.2 Power accounting (what "power" could mean)
 
@@ -395,3 +399,35 @@ with §5.
 | `MIN_DRIVE_DURATION_MS` / `MIN_RELEASE_DURATION_MS` | 500 / 750 | phase minimums |
 | `CURVE_MIN_INTERVAL_MS` | 100 | throttle on the mid-drive stream only |
 | schema ranges | speed 1–3, power 1–5, deceleration 0–1, magnets 1–64 | |
+
+---
+
+## 11. Measured on the machine
+
+Build `2026-11-19 18:09Z`, `magnets: 4`, raw per-pulse stream (§8). Three hand-spun coasts:
+105 → 8 rpm in 15.8 s, 202 → 7.5 in 19.6 s, 198 → 7.9 in 19.5 s. Fitted over the 151 slope
+points they give (`v` = deceleration in rpm/s):
+
+| law | coefficients | R² |
+|---|---|---|
+| `v = a·ω` — the shape `calc_log_rate` assumes | a = 0.257 /s | 0.54 |
+| `v = b·ω²` — the shape the power formula assumes | b = 2.14e-3 | 0.67 |
+| `v = a·ω + b·ω²` | a = 3.1e-2, b = 1.91e-3 | 0.67 |
+| `+ c₀` bearing/wall | c₀ = 1.30 | 0.67 |
+| single exponent, log-log | **n ≈ 1.3** | — |
+
+- Below about 110 rpm the coast is clean exponential (that run alone R² 0.98) — there the torque
+  really is proportional to ω. Above it the exponent climbs; neither ω nor ω² covers the whole
+  coast, and the two-body form of §5.3 fits *worse*, so the missing structure is not the water
+  vortex. The likely culprits are the 21 % wetted arc and surface splash (§5.1).
+- Consequence for the reported `drag`, from the fitted law: the log-rate `|λ| = v/ω` at
+  50 / 100 / 150 / 200 / 250 rpm corresponds to 127 / 222 / 318 / 413 / 509 in sensor units. The
+  drag factor is a property of the effort, not of the machine — §6(a) measured rather than argued.
+- The 2-minute piece (59 strokes, 15.7–17.4 spm, 1.02–1.20 s drive, ≈127 W peak): the rpm at the
+  end of each release — the swirl proxy — rose 87 → 102 (+17 %), and the reported `drag` rose
+  254 → 301 (+18 %) over the same stretch. Swirl spin-up (§6c) and effort tracking (§6a) are both
+  visible; their shares are still not separated.
+- Still missing: the device's own DEBUG log (per-release drag values, clamp warnings). The
+  recorder's log handler did not match this aioesphomeapi packet shape and captured nothing.
+
+Next: E3 (known-mass drop) pins `I_p`; only then do `a` and `b` become torques.
