@@ -482,3 +482,42 @@ scale in line, at two different speeds, and subtract. The band and cord friction
 pulls, so the difference in tension is pure flywheel drag:
 `I_p = (T1 - T2) * r_s / ((a*w1 + b*w1^2) - (a*w2 + b*w2^2))`, with `a`, `b` from §11 and the rpm
 read from the live stream rather than guessed.
+
+## 14. First absolute numbers: luggage-scale drags
+
+Method: drag the handle with a luggage scale in line, at two paces, one continuous pull each. The
+stream gives rpm and its slope, so each pull is one equation
+`T * r_s = I_p * (D(omega) + d omega/dt) + tau_para`, with `D` the coast law of §11. Six pulls,
+two paces, one least-squares solve — the band and cord friction come out as their own term instead
+of being guessed.
+
+| pull | scale | mean rpm | coast drag rpm/s | measured slope rpm/s | torque N*m |
+|------|-------|----------|------------------|----------------------|------------|
+| slow 1 | 2.7 kg | 34.7 | 3.8 | +2.7 | 1.59 |
+| slow 2 | 3.9 kg | 39.7 | 4.6 | +6.4 | 2.30 |
+| slow 3 | 3.4 kg | 34.5 | 3.8 | +5.1 | 2.00 |
+| fast 1 | 12.4 kg | 85.9 | 15.4 | +47.2 | 7.30 |
+| fast 2 | 13.8 kg | 107.5 | 25.3 | +29.7 | 8.12 |
+| fast 3 | 13.4 kg | 95.8 | 19.6 | +35.9 | 7.89 |
+
+    I_p       = 1.12 kg m^2      (0.95 - 1.35 if the measured slopes are off by 25 %)
+    tau_para  = 0.98 N m         = 1.5 kg at the handle, which is the breakaway force measured
+                                  with the scale, an independent check that lands on the same number
+
+Then the drag coefficient that §11 could only give as a ratio becomes absolute:
+`c = I_p * alpha / omega^2 = 1.12 * 3.39 / 12.57^2 = 0.024 kg m^2` at 120 rpm. The geometric
+wetted-arc estimate of §11 was 0.02 - 0.07 kg m^2. Two independent routes, agreeing at the low end
+of the geometric band.
+
+`I_p` of 1.12 kg m^2 is far more than the wheel, shaft, magnets and drum can weigh, so most of it is
+**hydrodynamic added mass**: the chamber is sealed and the water is shallow, so every blade has to
+push water out of its way through a narrow gap, and that water behaves like extra inertia glued to
+the blade. This fits §12 rather than contradicting it: added mass is not circulation, so a tank that
+is already turning stores nothing extra and coast-down is unchanged.
+
+Releases during rowing are clean coasts. Raw deceleration inside the 2-minute piece at 170 / 140 /
+110 rpm was 59.8 / 44.3 / 28.2 rpm per second, and the free coast right after the same piece
+60.4 / 44.7 / 27.9. The cord, band and handle put no load on the flywheel once the stroke has ended.
+The firmware disagrees with itself, though: over those same releases it reported a drag value of
+about 287 where the raw stream gives about 358, because its own rpm is lifted by the deceleration
+clamp. During strokes its drag number reads roughly 20 % low.
