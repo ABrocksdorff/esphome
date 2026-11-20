@@ -14,11 +14,10 @@ esphome:
   project:
     name: "${project_name}"
     version: "${project_version}"
-  # update_interval: never, so nothing draws until update() is called; park on the clock at boot
+  # update_interval: never; initial_value 99 parks the screen on the clock, draw it once here
   on_boot:
     priority: -100
     then:
-      - lambda: id(value_to_show) = 99;
       - component.update: my_display
 
 esp8266:
@@ -34,7 +33,7 @@ globals:
   - id: value_to_show
     type: int
     restore_value: no
-    initial_value: "0"
+    initial_value: "99"
 
   - id: last_heartbeat_ms
     type: long
