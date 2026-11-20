@@ -386,6 +386,7 @@ text_sensor:
 i2c:
   sda: D1
   scl: D2
+  frequency: 100kHz
 
 interval:
   - interval: 1s
