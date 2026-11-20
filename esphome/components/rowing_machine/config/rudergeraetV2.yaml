@@ -307,6 +307,7 @@ output:
 
   - platform: esp8266_pwm
     id: output_led3
+    # D8 is GPIO15, a boot strapping pad; never add a restore_mode that drives it at boot
     pin: D8
 
   - platform: esp8266_pwm
@@ -412,12 +413,14 @@ time:
     timezone: Europe/Berlin
 
 font:
+  # these TTFs carry no verifiable family name and their trailing STAT table runs past EOF
+
   - file: "RobotoMono-Bold.ttf"
-    id: font_big
+    id: font_ui_big
     size: 40
 
   - file: "RobotoMono-Bold.ttf"
-    id: font_small
+    id: font_ui_small
     size: 20
 
 display:
@@ -433,52 +436,52 @@ display:
       switch (id(value_to_show)) {
         case ${page_distance}:
           //distance
-          it.printf(0, -6, id(font_big), "%d", (int) (id(distance_out).state));
-          it.printf(0, 39, id(font_small), "Meter");
+          it.printf(0, -6, id(font_ui_big), "%d", (int) (id(distance_out).state));
+          it.printf(0, 39, id(font_ui_small), "Meter");
           break;
         case ${page_watt}:
           //watt
-          it.printf(0, -6, id(font_big), "%d", (int) id(power_out).state);
-          it.printf(0, 39, id(font_small), "Watt");
+          it.printf(0, -6, id(font_ui_big), "%d", (int) id(power_out).state);
+          it.printf(0, 39, id(font_ui_small), "Watt");
           break;
         case ${page_time}: {
           //gesamtzeit
           uint32_t secs = (uint32_t) id(total_time_out).state;
           if (secs >= 3600) {
-            it.printf(0, -6, id(font_big), "%" PRIu32 ":%02" PRIu32, secs / 3600, (secs / 60) % 60);
-            it.printf(0, 39, id(font_small), "Stunden");
+            it.printf(0, -6, id(font_ui_big), "%" PRIu32 ":%02" PRIu32, secs / 3600, (secs / 60) % 60);
+            it.printf(0, 39, id(font_ui_small), "Stunden");
           } else {
-            it.printf(0, -6, id(font_big), "%" PRIu32 ":%02" PRIu32, (secs / 60) % 60, secs % 60);
-            it.printf(0, 39, id(font_small), "Minuten");
+            it.printf(0, -6, id(font_ui_big), "%" PRIu32 ":%02" PRIu32, (secs / 60) % 60, secs % 60);
+            it.printf(0, 39, id(font_ui_small), "Minuten");
           }
           break;
         }
         case ${page_spm}:
           //SPM
-          it.printf(0, -6, id(font_big), "%d", (int) id(strokes_out).state);
-          it.printf(0, 39, id(font_small), "SPM");
+          it.printf(0, -6, id(font_ui_big), "%d", (int) id(strokes_out).state);
+          it.printf(0, 39, id(font_ui_small), "SPM");
           break;
         case ${page_split}: {
           //500m
           uint32_t secs = (uint32_t) id(split_out).state;
-          it.printf(0, -6, id(font_big), "%" PRIu32 ":%02" PRIu32, (secs / 60) % 60, secs % 60);
-          it.printf(0, 39, id(font_small), "500m");
+          it.printf(0, -6, id(font_ui_big), "%" PRIu32 ":%02" PRIu32, (secs / 60) % 60, secs % 60);
+          it.printf(0, 39, id(font_ui_small), "500m");
           break;
         }
         case ${page_pulse}:
           //puls
-          it.printf(0, -6, id(font_big), "%d", (int) id(heartbeat));
-          it.printf(0, 39, id(font_small), "Puls");
+          it.printf(0, -6, id(font_ui_big), "%d", (int) id(heartbeat));
+          it.printf(0, 39, id(font_ui_small), "Puls");
           break;
         default: {
           //uhrzeit
           ESPTime t = id(sntp_time).now();
           if (t.is_valid()) {
-            it.strftime(0, -6, id(font_big), "%H:%M", t);
+            it.strftime(0, -6, id(font_ui_big), "%H:%M", t);
           } else {
-            it.printf(0, -6, id(font_big), "--:--");
+            it.printf(0, -6, id(font_ui_big), "--:--");
           }
-          it.printf(0, 39, id(font_small), "Uhrzeit");
+          it.printf(0, 39, id(font_ui_small), "Uhrzeit");
           break;
         }
       }
