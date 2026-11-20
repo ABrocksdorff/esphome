@@ -552,12 +552,12 @@ table lookup. The rate is raw rpm against the newest stored pulse at least 700 m
 (`FORCE_RATE_WINDOW_US`, see the guard below), over the real elapsed microseconds, with nothing
 smoothed in front of the differentiation: an exponential average there scales the acceleration by (1 - e^(-t/tau)) measured
 from wherever that average last restarted, and the catch - where the force peaks - is the start of
-that window. At the live magnet count the interval between pulses is a quarter of a turn, 100-400 ms,
-so the rpm change across it is the stroke's own acceleration rather than noise to average away.
+that window. A quarter of a turn at four magnets is 100-400 ms through a stroke, so the window spans
+two to seven pulses of the stroke's own acceleration rather than one pulse's noise.
 
 | constant | yaml key | default | range | where it comes from |
 |---|---|---|---|---|
-| `I_p` | `inertia` | 1.30 kg m^2 | 0.1-5 | §16, +/- 0.05 (§14's scale drags gave 1.1 +/- 0.2) |
+| `I_p` | `inertia` | 1.30 kg m^2 | 0.1-5 | §16: the rig's figure, +/- 0.05; as a test the six pulls resolve +/- 0.1 (§14's scale gave 1.1) |
 | `tau_para` | `parasitic_torque` | 1.00 N m | 0-5 | §14, +/- 0.1; the breakaway pull of §13 said 0.88 |
 | `r_s` | `drum_radius` | 0.060 m | 0.01-0.2 | §1 H9 |
 | - | `drag_scale` | 1.0 | 0-3 | tuning knob over the whole table |
@@ -607,18 +607,28 @@ the same missed edge leaves the peak at 360 N unchanged
 (`RowingForce.OneMissedEdgeDoesNotMoveTheStrokePeak`).
 
 The window was 300 ms until §16. The pulley pulls turn a 45 rpm wheel, which at four magnets is a
-pulse every 300-460 ms, so a 300 ms baseline had one pulse under it and the six pulls' sample scatter
-was +-35 %. At 700 ms the baseline is 2-3 pulses, the scatter falls to 11-31 % and every pull's mean
-lands within 10 % of the mass (§16). The ring holds 16 pulses, which covers 700 ms down to a 44 ms
-period, about 340 rpm at four magnets.
+pulse every 300-460 ms, so a 300 ms baseline had one pulse under it and the six pulls scattered 38-71 %
+sample to sample against a pull that never changes. At 700 ms the baseline is two to three pulses, the
+scatter falls to 9-27 % and every pull's mean lands within 8 % of the mass (§16). The ring holds 16
+pulses and the widest span it can offer is 15 gaps, so it reaches 700 ms back down to a 46.7 ms
+period, about 321 rpm at four magnets; above that the reference is the oldest pulse in the ring.
 
 The same recording forced one guard. A pulse's rpm is the mean over the interval that produced it, so
 subtracting a reference rpm is only honest across a span as wide as that interval: at the catch the
 newest pulse old enough is the long quiet tail before the pull, and the whole of the cord taking up
 its slack lands in the numerator. Two of the six pulls started from a wheel that had stood still for
-minutes, and their catch read 151.8 N and 164.3 N - three times what 5.1 kg can hold. If the
-reference pulse's own period is wider than the span the rate is taken across, there is no rate and
-there are no newtons; the sample reads 0.0.
+minutes, and their catch read 151.8 N and 164.3 N - three times what 5.1 kg can hold. Each ring entry
+therefore carries the interval its rpm was measured over, and if that interval is more than a quarter
+wider than the span the rate is taken across, there is no rate and there are no newtons. A span equal
+to the interval is the honest difference of two adjacent intervals, so the ceiling carries that much
+slack rather than sitting on exact equality. The interval has to be stored
+rather than inferred from the neighbouring edge, because the window is also refilling after every
+stop, and above 321 rpm it never holds a pulse 700 ms old at all: the oldest entry there is then the
+reference, with no neighbour in the ring to infer from (`RowingForce.AWindowStillRefillingMeasuresNoNewtons`).
+
+0.0 in `"F"` and in `kraft` means there was no honest rate for that pulse, not that the pull let go.
+A drive whose pulses are all guarded publishes 0.0 N, and a curve that dips to 0 in the middle of a
+pull says the flywheel was measured against something too old to subtract.
 
 The sparse catch - 5 rpm crawling, a first gap of 573 ms, 74 rpm/s up to 185 rpm
 (`RowingForce.ASparseCatchDoesNotInventANewtonPeak`) - is the worst case for both rules: its peak
@@ -635,35 +645,46 @@ the reading of the pulse that ended it - by that pulse the pull is over and the 
 A 5.1 kg mass on a cord over a bearing sheave, tied to the handle, pulled the wheel six times:
 0.85-0.94 m of cord in 2.5-3.1 s, the wheel reaching 49-52 rpm. The mass's own acceleration stayed
 under 0.1 m/s^2 over that stretch, so the tension it held was m(g - a) = 49.5-49.9 N the whole way
-through the pull, and the handle cannot feel more than m*g = 50.0 N plus a little sheave friction.
-No operator holding a scale inline, no reading error: this is the drive-side instrument §13 could
-only reach for.
+through the pull, and no steady force above m*g = 50.0 N plus a little sheave friction can reach the
+handle. No operator holding a scale inline, no reading error: this is the drive-side instrument §13
+could only reach for.
 
     I_p = 1.23 - 1.26 kg m^2   least squares against 49.7 N over 34-35 pulling pulses, taken at
                                differentiation baselines of 500-900 ms
-        = 1.30 +/- 0.05 kg m^2   the rig's own figure, which is the firmware default now
+        = 1.30 +/- 0.05 kg m^2   the rig's own figure - the mass and the drop are known to better
+                                 than that, whatever the recording resolves - and the firmware
+                                 default now
 
-§14's 1.1 came from the scale, and at the low end the scale reads about 12 % light (§15). `tau_para`
-is untouched: a near-constant pull mostly pays drag and the parasitic torque, and both are already
-pinned independently by the coasts of §11-§12 and the breakaway pull of §13.
+The default sits above the fit, not on it: the fit inherits the recording's one-decimal rpm and the
+pulses where the cord took up its slack, and it moves from 1.23 to 1.26 just by changing the
+differentiation baseline. The six pulls as a test resolve `I_p` to about +-0.1, not to the rig's
++-0.05: at 1.20 two pulls fall out of the +-10 % band and at 1.40 all six still pass. §14's 1.1 came
+from the scale, and beside a mass the scale reads about 12 % light (§15). `tau_para` is untouched: a
+near-constant pull mostly pays drag and the parasitic torque, and both are already pinned
+independently by the coasts of §11-§12 and the breakaway pull of §13.
 
 What the mass cannot do is drive the wheel faster than (m g r_s - tau_para) / I_p = 1.54 rad/s^2 =
 14.7 rpm/s. Pulses that read a steeper rise than that are the cord snapping taut after taking up its
-slack: a real impulse above m*g, which is why the guard of §15 does not remove it, and why the worst
-samples of the six pulls stay at 57-72 N instead of at 50.
+slack: a real impulse, which can pass m*g for one pulse, which is why the guard of §15 does not
+remove it, and why the worst samples of the six pulls stop at 48.5-70.4 N instead of at 50.
 
-Replaying the recorded pulses through the firmware, the same pulses both times, means over the
-samples where the mass was still pulling:
+Replaying the recorded pulses through the component, the same pulses both times, over the samples
+where the mass was still pulling. The clock is driven from the interval each recorded rpm was measured
+over, `60 / (rpm x magnets)`, because that is the interval the component stamps its edge with and
+differentiates across; the stream's own `gap` field is a second, millisecond clock that disagrees with
+it on 41 % of the samples above 5 rpm, and a replay clocked from `gap` reproduces the newtons the
+machine published for its own samples to about 5 % median instead of about 1 %.
 
 | baseline | means per pull | worst sample | sample scatter |
 |---|---|---|---|
-| 300 ms, `I_p` 1.10, no guard (as recorded) | 50.7-64.6 N | 115-162 N | 48-78 % |
-| 700 ms, `I_p` 1.30, guard (this commit) | 44.8-49.8 N | 57-72 N | 11-31 % |
+| 300 ms, `I_p` 1.10, no guard (as recorded) | 54.2-64.3 N | 96-158 N | 38-71 % |
+| 700 ms, `I_p` 1.30, guard (this commit) | 46.4-52.1 N | 54-70 N | 9-27 % |
 
 The first row is what the machine published that evening: its own stream carries 151.8 N, 164.3 N,
-93.0 N, 87.8 N, 67.9 N and 60.6 N as the first force of those six pulls, on a rig that cannot pass
-50.0 N. Two of the pulls started from a wheel that had stood still for minutes.
+93.0 N, 87.8 N, 67.9 N and 60.6 N as the first force of those six pulls, on a rig that cannot hold
+50.0 N steadily. Two of the pulls started from a wheel that had stood still for minutes.
 
-`RowingForce.ThePulleyRigsSixPullsReadItsKnownForce` holds all six pulse streams and runs them
-through the component: every pull's mean lands between 45.1 N and 51.2 N, the catch pulses report
-0.0 N, and the peak `kraft` would publish is 49.8-71.6 N.
+`RowingForce.ThePulleyRigsSixPullsReadItsKnownForce` holds all six pulse streams, names the pulse
+that carried each of those six artefacts and asserts it now reports no newtons: the means print as
+45.9-52.2 N, the pooled figure is 48.9 N over 29 samples, and the worst peak `kraft` would publish is
+70.4 N. Ten of the rising samples are guarded, six of them the artefacts above.

@@ -65,8 +65,9 @@ void RowingMachine::loop() {
   this->avg_rpm_ = this->filter_rpm_ ? this->rpm_filter_.apply(this->clamped_rpm_) : this->clamped_rpm_;
 
   // Every accepted pulse joins the force window, release pulses included: at the catch the
-  // reference the force needs is the quiet tail before the drive.
-  this->remember_rpm_(low_edge_us, this->raw_rpm_);
+  // reference the force needs is the quiet tail before the drive. The interval the rpm was measured
+  // over travels with it, because that is what says whether the reference is still honest.
+  this->remember_rpm_(low_edge_us, this->edge_pulse_width_us_, this->raw_rpm_);
 
   this->handle_running_();
   this->publish_target_();
@@ -253,8 +254,8 @@ void RowingMachine::update_power_raw_(float power, uint32_t now_ms, bool smooth)
   this->work_integrator_.update(power, now_ms);
 }
 
-void RowingMachine::remember_rpm_(uint32_t edge_us, float rpm) {
-  this->rpm_window_[this->rpm_window_head_] = RpmEdge{edge_us, rpm};
+void RowingMachine::remember_rpm_(uint32_t edge_us, uint32_t period_us, float rpm) {
+  this->rpm_window_[this->rpm_window_head_] = RpmEdge{edge_us, period_us, rpm};
   this->rpm_window_head_ = (this->rpm_window_head_ + 1) % FORCE_RATE_HISTORY;
   if (this->rpm_window_count_ < FORCE_RATE_HISTORY) {
     this->rpm_window_count_++;
@@ -271,7 +272,7 @@ float RowingMachine::windowed_rpm_rate_(uint32_t edge_us, float rpm) const {
   // correct across its rollover, and accepted pulses always carry different edges, so the span is
   // never empty.
   if (this->rpm_window_count_ < 2) {
-    return 0.0f;
+    return NAN;  // one pulse carries no change
   }
   size_t reference_back = this->rpm_window_count_;  // the widest span the window holds
   for (size_t back = 2; back < this->rpm_window_count_; back++) {
@@ -281,20 +282,21 @@ float RowingMachine::windowed_rpm_rate_(uint32_t edge_us, float rpm) const {
     }
   }
   const RpmEdge &reference = this->rpm_window_slot_(reference_back);
-  // A pulse's rpm is the mean over the interval that produced it. Subtracting that mean is only
+  const uint32_t span_us = edge_us - reference.edge_us;
+  // A pulse's rpm is the mean over the interval that produced it, so subtracting that mean is only
   // honest across a span as wide as the interval it was taken over: at the catch the reference is
   // the long quiet tail before the pull, so the whole of the cord taking up its slack lands in the
-  // numerator. The rig's 5.1 kg pull, which cannot pass 50 N, then read 152 N and 164 N. No rate,
-  // no newtons.
-  if (reference_back + 1 <= this->rpm_window_count_) {
-    const uint32_t reference_period_us = reference.edge_us - this->rpm_window_slot_(reference_back + 1).edge_us;
-    if (reference_period_us > edge_us - reference.edge_us) {
-      return NAN;
-    }
+  // numerator. The rig's 5.1 kg pull, which cannot pass 50 N, then read 152 N and 164 N. The same
+  // stale mean with the window still refilling after a stop reads four figures of newtons. No rate,
+  // no newtons. Across a span equal to its own interval the subtraction is just two adjacent
+  // intervals, which is honest, so the ceiling carries a quarter of slack for clocks that stamp
+  // edges coarser than the timer that measured the period.
+  if (reference.period_us > span_us + span_us / 4) {
+    return NAN;
   }
   // Nothing old enough: measure across the widest span there is, rather than inventing a rate from
   // one pulse or reading the last one back as zero.
-  return (rpm - reference.rpm) * 1e6f / static_cast<float>(edge_us - reference.edge_us);
+  return (rpm - reference.rpm) * 1e6f / static_cast<float>(span_us);
 }
 
 void RowingMachine::update_handle_force_() {

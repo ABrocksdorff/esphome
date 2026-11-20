@@ -949,87 +949,128 @@ TEST(RowingForce, TheDecelerationClampDoesNotLiftIt) {
 //
 // A 5.1 kg mass over a bearing sheave pulled the cord 0.85-0.94 m in 2.5-3.1 s, six times. Its own
 // acceleration stayed under 0.1 m/s^2, so the tension it held was m(g-a) = 49.5-49.9 N the whole
-// way through the pull, and the handle cannot feel more than m*g = 50.0 N plus a little sheave
-// friction. That is the reference the inertia and the parasitic torque were fitted against; the
-// luggage-scale drags in model.md §14 read about a kilogram low at these speeds and are retired.
+// way, and no steady force above m*g = 50.0 N plus a little sheave friction can reach the handle.
+// That is the reference the inertia was fitted against; the luggage-scale drags of model.md §14
+// read about 12 % light beside it and are retired.
 //
-// Each pull below is the accepted-pulse stream as recorded on the machine with four magnets: the
-// flywheel speed the interrupt measured, and the milliseconds that produced it, quiet coast in
-// front. Nothing here is modelled, smoothed or fitted.
+// The rows are the flywheel speeds the interrupt measured, accepted pulses in order, quiet coast in
+// front of each pull. Each rpm is a mean over 60 / (rpm x 4 magnets) seconds, and the test drives
+// the clock from that interval, because it is the interval the component stamps its edge with and
+// differentiates across. The recording's own `gap` field comes off a second, millisecond clock and
+// disagrees with that interval by more than 2 % on 41 % of the samples above 5 rpm: clocked from
+// `gap` the component reproduces the newtons it published for its own samples to about 5 %, clocked
+// from the rpm to about 1 %.
 //
-// The firmware before this change read the first pulse of a pull that started from a still wheel as
-// 151.8 N and 164.3 N, three times what 5.1 kg can hold, and sat 20-33 % low over the rest with
-// +-35 % scatter.
+// `spike_pulse` carries the artefact `spike_newtons` the machine published for it: the first pulse
+// of a pull whose only reference was a wheel that had stood still for minutes.
+//
+// ponytail: nothing here pins the force above 52 rpm and 50 N, which the retired §14 drags reached
+// (85-107 rpm at 100-135 N). A 1.5 m drop of the same 5.1 kg hits about 100 rpm at the same known
+// force, and that is what would fill the band.
 struct PulleyPull {
   uint8_t count;
+  uint8_t spike_pulse;
+  float spike_newtons;
   std::array<float, 14> rpm;
-  std::array<uint32_t, 14> gap_ms;
 };
 
 static constexpr PulleyPull PULLEY_PULLS[]{
-    PulleyPull{11,
-               {9.7f, 0.1f, 1.4f, 32.4f, 37.7f, 41.7f, 45.3f, 45.8f, 47.7f, 51.1f, 48.9f},
-               {1929, 240458, 8045, 445, 393, 357, 322, 322, 312, 295, 323}},
-    PulleyPull{13,
-               {24.1f, 19.3f, 12.0f, 3.6f, 26.0f, 38.6f, 40.3f, 44.3f, 47.5f, 46.5f, 49.4f, 50.1f, 43.0f},
-               {675, 813, 1345, 4083, 458, 379, 367, 339, 312, 314, 308, 304, 358}},
-    PulleyPull{12,
-               {18.9f, 14.6f, 10.3f, 8.6f, 36.8f, 44.0f, 43.2f, 45.3f, 48.6f, 49.2f, 51.4f, 49.7f},
-               {825, 1087, 1536, 1491, 402, 349, 344, 326, 301, 303, 298, 304}},
+    PulleyPull{11, 3, 151.8f, {9.7f, 0.1f, 1.4f, 32.4f, 37.7f, 41.7f, 45.3f, 45.8f, 47.7f, 51.1f, 48.9f}},
+    PulleyPull{
+        13, 5, 87.8f, {24.1f, 19.3f, 12.0f, 3.6f, 26.0f, 38.6f, 40.3f, 44.3f, 47.5f, 46.5f, 49.4f, 50.1f, 43.0f}},
+    PulleyPull{12, 5, 67.9f, {18.9f, 14.6f, 10.3f, 8.6f, 36.8f, 44.0f, 43.2f, 45.3f, 48.6f, 49.2f, 51.4f, 49.7f}},
     PulleyPull{14,
-               {21.4f, 15.6f, 15.6f, 11.9f, 0.1f, 3.2f, 31.6f, 38.8f, 41.9f, 44.5f, 46.1f, 50.0f, 50.9f, 49.0f},
-               {722, 1076, 1076, 1378, 146299, 3540, 455, 381, 351, 325, 324, 301, 293, 313}},
-    PulleyPull{13,
-               {21.4f, 14.6f, 9.1f, 4.9f, 29.7f, 40.1f, 41.5f, 43.8f, 48.5f, 48.3f, 50.6f, 50.8f, 45.6f},
-               {733, 1216, 1774, 2753, 441, 369, 355, 336, 309, 309, 297, 291, 341}},
-    PulleyPull{13,
-               {16.5f, 11.0f, 8.8f, 8.0f, 36.5f, 41.5f, 42.5f, 45.5f, 49.5f, 48.7f, 51.0f, 52.2f, 45.3f},
-               {1013, 1410, 1849, 1479, 400, 353, 346, 326, 307, 298, 294, 291, 344}},
+               6,
+               164.3f,
+               {21.4f, 15.6f, 15.6f, 11.9f, 0.1f, 3.2f, 31.6f, 38.8f, 41.9f, 44.5f, 46.1f, 50.0f, 50.9f, 49.0f}},
+    PulleyPull{13, 5, 93.0f, {21.4f, 14.6f, 9.1f, 4.9f, 29.7f, 40.1f, 41.5f, 43.8f, 48.5f, 48.3f, 50.6f, 50.8f, 45.6f}},
+    PulleyPull{13, 5, 60.6f, {16.5f, 11.0f, 8.8f, 8.0f, 36.5f, 41.5f, 42.5f, 45.5f, 49.5f, 48.7f, 51.0f, 52.2f, 45.3f}},
 };
 
 TEST(RowingForce, ThePulleyRigsSixPullsReadItsKnownForce) {
   constexpr float rig_newtons = 49.7f;  // 5.1 kg at m(g-a), a under 0.1 m/s^2
+  float pooled = 0.0f, pooled_peak = 0.0f;
+  uint16_t pooled_scored = 0;
   for (const PulleyPull &pull : PULLEY_PULLS) {
     RowingProbe rower(4);  // four magnets and the deceleration clamp, as the machine has them
     float sum = 0.0f, previous_rpm = 0.0f;
     uint32_t now_ms = 1000;
-    uint8_t scored = 0, catch_pulse = 0;
+    uint16_t scored = 0, silent = 0;
     for (uint8_t pulse = 0; pulse < pull.count; pulse++) {
-      const uint32_t width_us =
-          static_cast<uint32_t>(std::lround(60000000.0f / (pull.rpm[pulse] * rower.magnet_count())));
-      rower.feed_pulse(now_ms, width_us);
+      const uint32_t period_ms =
+          static_cast<uint32_t>(60000.0f / static_cast<float>(pull.rpm[pulse] * rower.magnet_count()));
+      if (pulse > 0) {
+        now_ms += period_ms;  // this rpm is a mean over the interval that ends at this edge
+      }
+      rower.feed_pulse(now_ms, period_ms * MICROSECONDS_PER_MILLISECOND);
       rower.run_loop(now_ms);
       const float rpm = rower.measured_rpm();
       const float newtons = rower.newtons();
-      now_ms += pull.gap_ms[pulse];
+      if (pulse == pull.spike_pulse) {
+        EXPECT_EQ(newtons, 0.0f) << "pull " << &pull - PULLEY_PULLS << ": the machine published " << pull.spike_newtons
+                                 << " N here";
+      }
       if (rpm <= previous_rpm) {
         previous_rpm = rpm;
         continue;  // quiet coast, or the mass has landed and the cord has gone slack
       }
       previous_rpm = rpm;
-      if (catch_pulse < 2) {
-        // The pulse that opens the drive reports nothing, and the one after it is the catch: its
-        // only reference is the long quiet tail, a mean taken over a wider stretch than the rate is
-        // measured across. There is no honest rate there, so there are no newtons.
-        EXPECT_EQ(newtons, 0.0f) << "pull " << &pull - PULLEY_PULLS << " catch pulse " << catch_pulse;
-        catch_pulse++;
-        continue;
-      }
       if (newtons <= 0.0f) {
-        continue;
+        silent++;
+        continue;  // no honest rate: the guard, or the pulse that opens the drive
       }
       sum += newtons;
       scored++;
     }
     ASSERT_GE(scored, 4);
     const float mean = sum / static_cast<float>(scored);
-    std::printf("pull %ld: %d pulses read %+.1f N mean, peak %+.1f N\n", static_cast<long>(&pull - PULLEY_PULLS),
-                scored, mean, rower.newtons_peak());
+    std::printf("pull %ld: %d pulses read %+.1f N mean, peak %+.1f N, %d silent\n",
+                static_cast<long>(&pull - PULLEY_PULLS), scored, mean, rower.newtons_peak(), silent);
+    // The band the six pulls can actually support: the recording prints rpm to one decimal and the
+    // change the rate needs at the start of a pull is only 20-30 rpm, so the reference rpm alone
+    // carries 2-3 % of it. Measured here they land within 8 %; a ±10 % band on a ±0.05 constant is
+    // as much as this fixture resolves (model.md §16).
     EXPECT_NEAR(mean, rig_newtons, 0.1f * rig_newtons);
     // What `kraft` publishes. The cord snapping taut after its slack is a real impulse above m*g,
-    // but it is no longer a three-times artefact of the measurement.
-    EXPECT_LT(rower.newtons_peak(), 2.0f * rig_newtons);
+    // but the three-times artefact is gone: the worst sample of the six pulls is 70 N.
+    EXPECT_LT(rower.newtons_peak(), 1.5f * rig_newtons);
+    EXPECT_LE(silent, 5);  // three or four here: the guard, plus the pulse that opens the drive
+    pooled += sum;
+    pooled_scored += scored;
+    if (rower.newtons_peak() > pooled_peak) {
+      pooled_peak = rower.newtons_peak();
+    }
   }
+  std::printf("six pulls pooled: %+.1f N over %d samples, worst peak %+.1f N\n",
+              pooled / static_cast<float>(pooled_scored), pooled_scored, pooled_peak);
+  EXPECT_NEAR(pooled / static_cast<float>(pooled_scored), rig_newtons, 0.1f * rig_newtons);
+}
+
+TEST(RowingForce, AWindowStillRefillingMeasuresNoNewtons) {
+  // One long quiet pulse and then a hard spin-up. No stored pulse is 700 ms behind, so the reference
+  // is the oldest entry there is, and its rpm is a mean over the whole quiet stretch - a longer
+  // interval than the span the rate is taken across. There is no rate there, so there are no newtons.
+  // This is the everyday path as much as the catch: the window is refilled after every stop, and
+  // above about 321 rpm at four magnets sixteen pulses cannot reach 700 ms apart at all.
+  //
+  // Without the interval each rpm was measured over travelling with the window entry, the last three
+  // of these read 875.0 N, 737.5 N and 700.2 N, and 875.0 N is what `kraft` would publish for the
+  // drive - against the 550 N its own slope supports.
+  RowingProbe rower(1);  // one magnet: a pulse per turn, so 300 ms apart is already 200 rpm
+  uint32_t now_ms = 1000;
+  for (const float rpm : {20.0f, 150.0f, 190.0f, 220.0f}) {
+    const uint32_t period_ms = static_cast<uint32_t>(60000.0f / rpm);
+    if (rpm > 20.0f) {
+      now_ms += period_ms;
+    }
+    rower.feed_pulse(now_ms, period_ms * MICROSECONDS_PER_MILLISECOND);
+    rower.run_loop(now_ms);
+    std::printf("  %6.1f rpm -> %+.1f N\n", rower.measured_rpm(), rower.newtons());
+  }
+  EXPECT_EQ(rower.newtons(), 0.0f);
+  // A drive with no honest rate in it publishes nothing rather than inventing a peak. `kraft` reads
+  // 0.0 N, which is the same 0-for-unknown the other split entities use.
+  EXPECT_EQ(rower.newtons_peak(), 0.0f);
 }
 
 TEST(RowingPhase, ResetClearsTheSessionWithoutBreakingStrokeCounts) {
