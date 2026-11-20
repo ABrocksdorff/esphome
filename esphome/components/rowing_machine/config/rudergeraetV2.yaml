@@ -337,6 +337,10 @@ binary_sensor:
     pin:
       number: GPIO0
       inverted: true
+    trigger_on_initial_state: false
+    # GPIO0 is a boot strapping pad; a stray brush hit must not wipe a workout
+    filters:
+      - delayed_on: 500ms
     on_press:
       then:
         - output.turn_on: output_led_blue
