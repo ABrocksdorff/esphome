@@ -261,30 +261,40 @@ void RowingMachine::remember_rpm_(uint32_t edge_us, float rpm) {
   }
 }
 
+const RowingMachine::RpmEdge &RowingMachine::rpm_window_slot_(size_t back) const {
+  return this->rpm_window_[(this->rpm_window_head_ + FORCE_RATE_HISTORY - back) % FORCE_RATE_HISTORY];
+}
+
 float RowingMachine::windowed_rpm_rate_(uint32_t edge_us, float rpm) const {
-  // Walk the window from the newest stored pulse back. Index 0 is the pulse being processed, so
-  // the walk starts at 1. Unsigned subtraction on the microsecond counter stays correct across its
-  // rollover, and accepted pulses always carry different edges, so the span is never empty.
-  const RpmEdge *reference = nullptr;
-  const RpmEdge *oldest = nullptr;
-  for (size_t i = 1; i < this->rpm_window_count_; i++) {
-    const RpmEdge &stored =
-        this->rpm_window_[(this->rpm_window_head_ + FORCE_RATE_HISTORY - 1 - i) % FORCE_RATE_HISTORY];
-    if (edge_us - stored.edge_us >= FORCE_RATE_WINDOW_US) {
-      reference = &stored;
+  // The pulse being processed has just joined the window, so it sits one entry behind the head and
+  // the walk starts at the pulse before it. Unsigned subtraction on the microsecond counter stays
+  // correct across its rollover, and accepted pulses always carry different edges, so the span is
+  // never empty.
+  if (this->rpm_window_count_ < 2) {
+    return 0.0f;
+  }
+  size_t reference_back = this->rpm_window_count_;  // the widest span the window holds
+  for (size_t back = 2; back < this->rpm_window_count_; back++) {
+    if (edge_us - this->rpm_window_slot_(back).edge_us >= FORCE_RATE_WINDOW_US) {
+      reference_back = back;
       break;
     }
-    oldest = &stored;
+  }
+  const RpmEdge &reference = this->rpm_window_slot_(reference_back);
+  // A pulse's rpm is the mean over the interval that produced it. Subtracting that mean is only
+  // honest across a span as wide as the interval it was taken over: at the catch the reference is
+  // the long quiet tail before the pull, so the whole of the cord taking up its slack lands in the
+  // numerator. The rig's 5.1 kg pull, which cannot pass 50 N, then read 152 N and 164 N. No rate,
+  // no newtons.
+  if (reference_back + 1 <= this->rpm_window_count_) {
+    const uint32_t reference_period_us = reference.edge_us - this->rpm_window_slot_(reference_back + 1).edge_us;
+    if (reference_period_us > edge_us - reference.edge_us) {
+      return NAN;
+    }
   }
   // Nothing old enough: measure across the widest span there is, rather than inventing a rate from
   // one pulse or reading the last one back as zero.
-  if (reference == nullptr) {
-    reference = oldest;
-  }
-  if (reference == nullptr) {
-    return 0.0f;
-  }
-  return (rpm - reference->rpm) * 1e6f / static_cast<float>(edge_us - reference->edge_us);
+  return (rpm - reference.rpm) * 1e6f / static_cast<float>(edge_us - reference.edge_us);
 }
 
 void RowingMachine::update_handle_force_() {
@@ -293,11 +303,15 @@ void RowingMachine::update_handle_force_() {
     return;
   }
   // The rate comes from raw rpm only, across a fixed window: the constants were fit against raw
-  // stream slopes (model.md §14), and smoothing the rpm before differentiating scales the
+  // stream slopes (model.md §15), and smoothing the rpm before differentiating scales the
   // acceleration by (1 - exp(-t/tau)) from wherever that smoothing restarted - the catch, where
   // the force peaks. Two consecutive pulses instead of a fixed window over-reads the other way, by
   // (T_prev + T_now) / (2 * T_now), which is the 4x the machine showed at the catch.
   const float rpm_rate = this->windowed_rpm_rate_(this->edge_microseconds_, this->raw_rpm_);
+  if (std::isnan(rpm_rate)) {
+    this->handle_force_ = 0.0f;
+    return;
+  }
   this->handle_force_ = calc_handle_force(this->raw_rpm_, rpm_rate, this->inertia_, this->drum_radius_,
                                           this->parasitic_torque_, this->drag_scale_);
   this->handle_force_peak_ = std::max(this->handle_force_peak_, this->handle_force_);

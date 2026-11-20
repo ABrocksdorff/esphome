@@ -49,7 +49,9 @@ static constexpr float MAX_DECELERATION = 1.0f;
 // setters clamp to the bounds cv.float_range validates in __init__.py.
 static constexpr float MIN_INERTIA = 0.1f;
 static constexpr float MAX_INERTIA = 5.0f;
-static constexpr float DEFAULT_INERTIA = 1.10f;  // kg m^2, flywheel plus the water it drags
+// kg m^2, flywheel plus the water it drags. Absolute, off the 5.1 kg pulley rig: a known
+// 49.7 N at the handle against the wheel's own acceleration (model.md §16), good to about +-0.05.
+static constexpr float DEFAULT_INERTIA = 1.30f;
 static constexpr float MIN_PARASITIC_TORQUE = 0.0f;
 static constexpr float MAX_PARASITIC_TORQUE = 5.0f;
 static constexpr float DEFAULT_PARASITIC_TORQUE = 1.00f;  // N m, return band plus cord path
@@ -88,15 +90,17 @@ static constexpr float DURATION_FILTER_ALPHA = 0.3f;
 // follows it swing the flywheel, so the reading is smoothed over about one stroke cycle.
 static constexpr uint32_t SPEED_SMOOTHING_MS = 5000;
 static constexpr uint32_t POWER_SMOOTHING_MS = 5000;
-// The force's rpm rate is taken across at least this much time (300 ms) rather than across two
+// The force's rpm rate is taken across at least this much time (700 ms) rather than across two
 // consecutive pulses. Each pulse's rpm is the average over the interval that produced it, so two
 // pulses divide a change that took the earlier, longer interval by the new shorter one: an
 // over-read of (T_prev + T_now) / (2 * T_now), which on the machine reaches 4x at the catch where
-// the pulse period falls from half a second to a sixth of it. A fixed window spans at least two
-// pulses mid-stroke (150 ms at 100 rpm with 4 magnets) and keeps that factor near 1.
-static constexpr uint32_t FORCE_RATE_WINDOW_US = 300000;
-// How many pulse periods the window may reach back over: 16 periods cover 300 ms down to a 19 ms
-// period (about 790 rpm at 4 magnets). Faster than that falls back to the oldest stored pulse,
+// the pulse period falls from half a second to a sixth of it. The width is also the sampling noise:
+// at 45 rpm with 4 magnets a quarter turn is 300 ms, so a 300 ms window compares two pulses and read
+// 48-78 % sample to sample on the pulley rig's unchanging pull, while 700 ms covers about three
+// pulses, 11-31 %, with all six pulls' means inside 10 % of the known force (model.md §15-§16).
+static constexpr uint32_t FORCE_RATE_WINDOW_US = 700000;
+// How many pulse periods the window may reach back over: 16 periods cover 700 ms down to a 44 ms
+// period (about 340 rpm at 4 magnets). Faster than that falls back to the oldest stored pulse,
 // which only shortens the window.
 // ponytail: 16 samples is 128 bytes of RAM; raise it if a build spins a much faster disc
 static constexpr size_t FORCE_RATE_HISTORY = 16;
@@ -435,13 +439,24 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void update_speed_raw_(float speed, uint32_t now_ms, bool smooth);
   void update_power_raw_(float power, uint32_t now_ms, bool smooth);
   /// Recompute the handle force from the pulse being processed, and keep the drive's peak force
-  /// for the sensor.
+  /// for the sensor. A pulse with no trustworthy rpm rate carries no newtons.
   void update_handle_force_();
+  // The force window: raw rpm with the microseconds of the edge that produced it, newest at the
+  // head. Fixed size, nothing allocated after setup.
+  struct RpmEdge {
+    uint32_t edge_us;
+    float rpm;
+  };
   /// Add this pulse's raw rpm and the microseconds of its edge to the force window.
   void remember_rpm_(uint32_t edge_us, float rpm);
   /// Raw rpm rate in rpm per second: this pulse's rpm against the newest stored pulse at least
-  /// FORCE_RATE_WINDOW_US old (or the oldest stored one, if none is old enough yet).
+  /// FORCE_RATE_WINDOW_US old (or the oldest stored one, if none is old enough yet). NAN when that
+  /// reference is a mean over a longer stretch than the span it is being subtracted across, which
+  /// makes it a stale reading of the flywheel rather than a rate - see `update_handle_force_`.
   float windowed_rpm_rate_(uint32_t edge_us, float rpm) const;
+  /// The force window entry `back` pulses back: 1 is the pulse being processed, 2 the one before
+  /// it, and `FORCE_RATE_HISTORY` the oldest held.
+  const RpmEdge &rpm_window_slot_(size_t back) const;
   void update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter);
   void init_drag_();
 
@@ -515,12 +530,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   float avg_rpm_{0.0f};
   float last_avg_rpm_{0.0f};
   float last_clamped_rpm_{0.0f};
-  // The force window: raw rpm with the microseconds of the edge that produced it, newest at the
-  // head. Fixed size, nothing allocated after setup.
-  struct RpmEdge {
-    uint32_t edge_us;
-    float rpm;
-  };
+  // The force window, newest entry at the head; see RpmEdge above.
   std::array<RpmEdge, FORCE_RATE_HISTORY> rpm_window_{};
   size_t rpm_window_head_{0};
   size_t rpm_window_count_{0};

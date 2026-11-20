@@ -99,30 +99,9 @@ TEST(CalcHandleForce, ASteadyFlywheelPaysTheCoastAndTheBand) {
   EXPECT_FLOAT_EQ(calc_handle_force(100.0f, 0.0f, 1.0f, 0.5f, 2.0f, 0.0f), 4.0f);
 }
 
-struct ScaleDrag {
-  float rpm;
-  float rpm_rate;  // the rate of change the stream measured during the pull, rpm per second
-  float newtons;   // what the luggage scale read for the same pull
-};
-
-// The nine drags model.md §14 fitted the inertia and the parasitic torque from. The firmware has
-// to reproduce them from its own constants, which is what says the fit made it in unbroken.
-static constexpr std::array<ScaleDrag, 9> SCALE_DRAGS{
-    ScaleDrag{34.7f, 2.7f, 26.5f},   ScaleDrag{39.7f, 6.4f, 38.3f},    ScaleDrag{34.5f, 5.1f, 33.4f},
-    ScaleDrag{85.9f, 47.2f, 121.6f}, ScaleDrag{107.5f, 29.7f, 135.4f}, ScaleDrag{95.8f, 35.9f, 131.5f},
-    ScaleDrag{91.4f, 34.3f, 124.6f}, ScaleDrag{82.6f, 33.0f, 112.8f},  ScaleDrag{85.4f, 26.1f, 114.8f},
-};
-
-TEST(CalcHandleForce, ReproducesTheNineLuggageScaleDrags) {
-  for (const ScaleDrag &pull : SCALE_DRAGS) {
-    const float computed = calc_handle_force(pull.rpm, pull.rpm_rate, DEFAULT_INERTIA, DEFAULT_DRUM_RADIUS,
-                                             DEFAULT_PARASITIC_TORQUE, DEFAULT_DRAG_SCALE);
-    const float error = 100.0f * (computed - pull.newtons) / pull.newtons;
-    std::printf("%6.1f rpm %+7.1f rpm/s -> %7.1f N, the scale read %7.1f N, error %+5.1f %%\n", pull.rpm, pull.rpm_rate,
-                computed, pull.newtons, error);
-    EXPECT_NEAR(computed, pull.newtons, 0.2f * pull.newtons) << "at " << pull.rpm << " rpm";
-  }
-}
+// The inertia and parasitic torque behind calc_handle_force are pinned by the recorded pulley pulls
+// further down: a 5.1 kg mass is a better instrument than the luggage scale the nine drags in
+// model.md §14 were fitted from, which turned out to read a kg low at the low end.
 
 // --- calc_strokes_per_minute ---
 
@@ -520,11 +499,11 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
 
   // The drive ends. The rate of this pulse is taken across the force window, and the newest pulse
   // old enough is the one that opened the drive 1.6 s back: 600 down to 560.7 rpm over that span is
-  // -24.5 rpm/s, slower than the 53.3 rpm/s a free wheel loses at that speed, so the newtons stay
-  // positive rather than reading the short closing interval as a hard brake.
+  // -24.5 rpm/s, slower than the 153.0 rpm/s the coast table promises above its top entry, so the
+  // newtons stay positive rather than reading the short closing interval as a hard brake.
   rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
-  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0,"rpm":560.7,"gap":1600,"drive":1,"F":263.3})");
+  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0,"rpm":560.7,"gap":1600,"drive":1,"F":308.1})");
 
   // The release ends: first the marker that opens the new drive, then the first sample of
   // that drive, whose force is positive because the pull is speeding the flywheel up.
@@ -573,11 +552,12 @@ TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
   // phase, so it is delivered unthrottled and reports the whole drive.
   rower.feed_pulse(1600, 107000);
   rower.run_loop(1600);
-  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0,"rpm":560.7,"gap":50,"drive":1,"F":122.0})");
+  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0,"rpm":560.7,"gap":50,"drive":1,"F":215.4})");
 
   // The entity reports the peak of the drive that just closed, not that closing sample. The pull
-  // held the wheel at a steady 600 rpm, which is a coast-rate force of 310 N; the window across
-  // the closing pulse reaches 400 ms back and reads -98 rpm/s, a brake of only 122 N.
+  // held the wheel at a steady 600 rpm, and inside a 600 ms drive no pulse is old enough for the
+  // 700 ms force window, so the closing pulse is measured across the whole drive: -65.4 rpm/s, a
+  // brake of 215 N against the 364 N the coast alone costs at that speed.
   const float steady = calc_handle_force(600.0f, 0.0f, DEFAULT_INERTIA, DEFAULT_DRUM_RADIUS, DEFAULT_PARASITIC_TORQUE,
                                          DEFAULT_DRAG_SCALE);
   EXPECT_NEAR(force.get_state(), steady, 0.01f);
@@ -865,10 +845,10 @@ TEST(RowingForce, ASparseCatchDoesNotInventANewtonPeak) {
   // and the ones after it shrink towards 100 ms.
   //
   // The stroke peak is what the `kraft` entity reports, and it has to stay near the newtons the
-  // pull really costs. The first two readings of the catch are still diluted - the pulses they are
-  // measured against are 3 s and 570 ms apart, and no window can fix an average that was taken over
-  // three seconds - but they no longer carry the peak, and from about 200 ms gaps onwards the
-  // readings follow the fit.
+  // pull really costs. The first readings of the catch cannot: three of them are diluted because the
+  // span they are measured across reaches back into the three seconds of crawl, and the two after
+  // those over-read because their reference rpm is itself a mean over 572 ms. From a 125 ms gap
+  // onwards the readings follow the fit within 4 %, and the peak stays near the real force.
   RowingProbe rower(4);  // the deceleration clamp is on, as it is on the machine
   constexpr float ramp_rpm_per_s = 74.0f;
   constexpr float crawl_rpm = 5.0f;
@@ -895,7 +875,7 @@ TEST(RowingForce, ASparseCatchDoesNotInventANewtonPeak) {
     }
     const float expected = calc_handle_force(rower.measured_rpm(), ramp_rpm_per_s, DEFAULT_INERTIA, DEFAULT_DRUM_RADIUS,
                                              DEFAULT_PARASITIC_TORQUE, DEFAULT_DRAG_SCALE);
-    if (samples >= 4) {
+    if (samples >= 6) {
       EXPECT_NEAR(reported, expected, 0.15f * std::fabs(expected))
           << "at " << rower.measured_rpm() << " rpm, gap " << width_us / 1000 << " ms, sample " << samples;
     }
@@ -963,6 +943,93 @@ TEST(RowingForce, TheDecelerationClampDoesNotLiftIt) {
   EXPECT_LT(free.newtons(), 0.0f);
   EXPECT_FLOAT_EQ(free.newtons(), clamped.newtons());
   EXPECT_EQ(stream_value(free_curve.get_state(), R"("F":)"), stream_value(clamped_curve.get_state(), R"("F":)"));
+}
+
+// --- the pulley rig: the force everyone is measured against --------------------------------------
+//
+// A 5.1 kg mass over a bearing sheave pulled the cord 0.85-0.94 m in 2.5-3.1 s, six times. Its own
+// acceleration stayed under 0.1 m/s^2, so the tension it held was m(g-a) = 49.5-49.9 N the whole
+// way through the pull, and the handle cannot feel more than m*g = 50.0 N plus a little sheave
+// friction. That is the reference the inertia and the parasitic torque were fitted against; the
+// luggage-scale drags in model.md §14 read about a kilogram low at these speeds and are retired.
+//
+// Each pull below is the accepted-pulse stream as recorded on the machine with four magnets: the
+// flywheel speed the interrupt measured, and the milliseconds that produced it, quiet coast in
+// front. Nothing here is modelled, smoothed or fitted.
+//
+// The firmware before this change read the first pulse of a pull that started from a still wheel as
+// 151.8 N and 164.3 N, three times what 5.1 kg can hold, and sat 20-33 % low over the rest with
+// +-35 % scatter.
+struct PulleyPull {
+  uint8_t count;
+  std::array<float, 14> rpm;
+  std::array<uint32_t, 14> gap_ms;
+};
+
+static constexpr PulleyPull PULLEY_PULLS[]{
+    PulleyPull{11,
+               {9.7f, 0.1f, 1.4f, 32.4f, 37.7f, 41.7f, 45.3f, 45.8f, 47.7f, 51.1f, 48.9f},
+               {1929, 240458, 8045, 445, 393, 357, 322, 322, 312, 295, 323}},
+    PulleyPull{13,
+               {24.1f, 19.3f, 12.0f, 3.6f, 26.0f, 38.6f, 40.3f, 44.3f, 47.5f, 46.5f, 49.4f, 50.1f, 43.0f},
+               {675, 813, 1345, 4083, 458, 379, 367, 339, 312, 314, 308, 304, 358}},
+    PulleyPull{12,
+               {18.9f, 14.6f, 10.3f, 8.6f, 36.8f, 44.0f, 43.2f, 45.3f, 48.6f, 49.2f, 51.4f, 49.7f},
+               {825, 1087, 1536, 1491, 402, 349, 344, 326, 301, 303, 298, 304}},
+    PulleyPull{14,
+               {21.4f, 15.6f, 15.6f, 11.9f, 0.1f, 3.2f, 31.6f, 38.8f, 41.9f, 44.5f, 46.1f, 50.0f, 50.9f, 49.0f},
+               {722, 1076, 1076, 1378, 146299, 3540, 455, 381, 351, 325, 324, 301, 293, 313}},
+    PulleyPull{13,
+               {21.4f, 14.6f, 9.1f, 4.9f, 29.7f, 40.1f, 41.5f, 43.8f, 48.5f, 48.3f, 50.6f, 50.8f, 45.6f},
+               {733, 1216, 1774, 2753, 441, 369, 355, 336, 309, 309, 297, 291, 341}},
+    PulleyPull{13,
+               {16.5f, 11.0f, 8.8f, 8.0f, 36.5f, 41.5f, 42.5f, 45.5f, 49.5f, 48.7f, 51.0f, 52.2f, 45.3f},
+               {1013, 1410, 1849, 1479, 400, 353, 346, 326, 307, 298, 294, 291, 344}},
+};
+
+TEST(RowingForce, ThePulleyRigsSixPullsReadItsKnownForce) {
+  constexpr float rig_newtons = 49.7f;  // 5.1 kg at m(g-a), a under 0.1 m/s^2
+  for (const PulleyPull &pull : PULLEY_PULLS) {
+    RowingProbe rower(4);  // four magnets and the deceleration clamp, as the machine has them
+    float sum = 0.0f, previous_rpm = 0.0f;
+    uint32_t now_ms = 1000;
+    uint8_t scored = 0, catch_pulse = 0;
+    for (uint8_t pulse = 0; pulse < pull.count; pulse++) {
+      const uint32_t width_us =
+          static_cast<uint32_t>(std::lround(60000000.0f / (pull.rpm[pulse] * rower.magnet_count())));
+      rower.feed_pulse(now_ms, width_us);
+      rower.run_loop(now_ms);
+      const float rpm = rower.measured_rpm();
+      const float newtons = rower.newtons();
+      now_ms += pull.gap_ms[pulse];
+      if (rpm <= previous_rpm) {
+        previous_rpm = rpm;
+        continue;  // quiet coast, or the mass has landed and the cord has gone slack
+      }
+      previous_rpm = rpm;
+      if (catch_pulse < 2) {
+        // The pulse that opens the drive reports nothing, and the one after it is the catch: its
+        // only reference is the long quiet tail, a mean taken over a wider stretch than the rate is
+        // measured across. There is no honest rate there, so there are no newtons.
+        EXPECT_EQ(newtons, 0.0f) << "pull " << &pull - PULLEY_PULLS << " catch pulse " << catch_pulse;
+        catch_pulse++;
+        continue;
+      }
+      if (newtons <= 0.0f) {
+        continue;
+      }
+      sum += newtons;
+      scored++;
+    }
+    ASSERT_GE(scored, 4);
+    const float mean = sum / static_cast<float>(scored);
+    std::printf("pull %ld: %d pulses read %+.1f N mean, peak %+.1f N\n", static_cast<long>(&pull - PULLEY_PULLS),
+                scored, mean, rower.newtons_peak());
+    EXPECT_NEAR(mean, rig_newtons, 0.1f * rig_newtons);
+    // What `kraft` publishes. The cord snapping taut after its slack is a real impulse above m*g,
+    // but it is no longer a three-times artefact of the measurement.
+    EXPECT_LT(rower.newtons_peak(), 2.0f * rig_newtons);
+  }
 }
 
 TEST(RowingPhase, ResetClearsTheSessionWithoutBreakingStrokeCounts) {

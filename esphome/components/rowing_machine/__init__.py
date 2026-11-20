@@ -40,7 +40,8 @@ DEFAULT_POWER_MAGIC = 2.8
 DEFAULT_MAX_DECELERATION = 0.995
 # Drive force model, measured on the machine (model.md §15): flywheel inertia including the
 # water it drags along, the band and cord path torque, the drum groove radius the cord rides in.
-DEFAULT_INERTIA = 1.10
+# The inertia is the 5.1 kg pulley-rig figure, absolute to about +-0.05.
+DEFAULT_INERTIA = 1.30
 DEFAULT_PARASITIC_TORQUE = 1.00
 DEFAULT_DRUM_RADIUS = 0.060
 DEFAULT_DRAG_SCALE = 1.0
