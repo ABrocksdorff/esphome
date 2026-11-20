@@ -7,6 +7,14 @@ substitutions:
   project_name: "rower.topiom"
   project_version: "2.1"
 
+  page_distance: "0"
+  page_watt: "1"
+  page_time: "2"
+  page_spm: "3"
+  page_split: "4"
+  page_pulse: "5"
+  page_clock: "99"
+
 esphome:
   name: "${device_name}"
   friendly_name: "${friendly_name}"
@@ -33,10 +41,10 @@ globals:
   - id: value_to_show
     type: int
     restore_value: no
-    initial_value: "99"
+    initial_value: "${page_clock}"
 
   - id: last_heartbeat_ms
-    type: long
+    type: uint32_t
     restore_value: no
     initial_value: "0"
 
@@ -342,6 +350,15 @@ binary_sensor:
       name: release
       on_press:
         then:
+          - lambda: |-
+              uint8_t page = id(value_to_show);
+              if (page >= 5)
+                page = 0;
+              else if (page == ${page_split} && id(heartbeat) == 0.0)
+                page = 0;   // no heart-rate source: skip the Pulse page
+              else
+                page++;
+              id(value_to_show) = page;
           - component.update: my_display
 
     drive:
@@ -370,12 +387,18 @@ interval:
   - interval: 1s
     then:
       lambda: |-
-        if(millis()-id(last_heartbeat_ms)>60000){
-         id(heartbeat)=0.0;
+        constexpr uint32_t stale_ms = 60000;
+        if (App.get_loop_component_start_time() - id(last_heartbeat_ms) > stale_ms) {
+          id(heartbeat) = 0.0;
         }
-        if(id(value_to_show)==99){
-          id(my_display).update();
-        }
+
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: 'return id(value_to_show) == ${page_clock};'
+          then:
+            - component.update: my_display
 
 time:
   - platform: sntp
@@ -402,73 +425,58 @@ display:
     flip_y: false
     flip_x: false
     lambda: |-
-      static int state;
-      static int hr;
-      static int min;
-      static int sec;
-      static auto time = id(sntp_time).now();
-      switch(id(value_to_show)) {
-            case 0:
-              //distance
-              it.printf(0, -6, id(font_big), "%u", (int)(id(distance_out).state));
-              it.printf(0, 39, id(font_small), "Meter");
-              id(value_to_show)++;
-              break;
-            case 1:
-              //watt
-              it.printf(0, -6, id(font_big), "%u", (int)id(power_out).state);
-              it.printf(0, 39, id(font_small), "Watt");
-              id(value_to_show)++;
-              break;
-            case 2:
-              //gesamtzeit
-              state=id(total_time_out).state;
-              hr=(int)(state/3600);
-              min=((int)(state/60))%60;
-              sec=(int)(state%60);
-              if(hr>0){
-                it.printf(0, -6, id(font_big), "%u:%02u", hr,min);
-                it.printf(0, 39, id(font_small), "Stunden");
-              }else{
-                it.printf(0, -6, id(font_big), "%u:%02u", min,sec);
-                it.printf(0, 39, id(font_small), "Minuten");
-              }
-              id(value_to_show)++;
-              break;
-            case 3:
-              //SPM
-              it.printf(0, -6, id(font_big), "%u",(int)id(strokes_out).state);
-              it.printf(0, 39, id(font_small), "SPM");
-              id(value_to_show)++;
-              break;
-            case 4:
-              //500m
-              state=id(split_out).state;
-              min=((int)(state/60))%60;
-              sec=(int)(state%60);
-              it.printf(0, -6, id(font_big), "%u:%02u", min,sec);
-              it.printf(0, 39, id(font_small), "500m");
-              if(id(heartbeat)>0.0){
-                id(value_to_show)++;
-              }else{
-                id(value_to_show) = 0;
-              }
-              break;
-            case 5:
-              //puls
-              it.printf(0, -6, id(font_big), "%u",(int)id(heartbeat));
-              it.printf(0, 39, id(font_small), "Puls");
-              id(value_to_show) = 0;
-              break;
-            case 99:
-              time = id(sntp_time).now();
-              it.strftime(0, -6, id(font_big), "%H:%M", time);
-              it.printf(0, 39, id(font_small), "Uhrzeit");
-              break;
-            default:
-              //loop around
-              id(value_to_show) = 0;
+      switch (id(value_to_show)) {
+        case ${page_distance}:
+          //distance
+          it.printf(0, -6, id(font_big), "%d", (int) (id(distance_out).state));
+          it.printf(0, 39, id(font_small), "Meter");
+          break;
+        case ${page_watt}:
+          //watt
+          it.printf(0, -6, id(font_big), "%d", (int) id(power_out).state);
+          it.printf(0, 39, id(font_small), "Watt");
+          break;
+        case ${page_time}: {
+          //gesamtzeit
+          uint32_t secs = (uint32_t) id(total_time_out).state;
+          if (secs >= 3600) {
+            it.printf(0, -6, id(font_big), "%" PRIu32 ":%02" PRIu32, secs / 3600, (secs / 60) % 60);
+            it.printf(0, 39, id(font_small), "Stunden");
+          } else {
+            it.printf(0, -6, id(font_big), "%" PRIu32 ":%02" PRIu32, (secs / 60) % 60, secs % 60);
+            it.printf(0, 39, id(font_small), "Minuten");
           }
+          break;
+        }
+        case ${page_spm}:
+          //SPM
+          it.printf(0, -6, id(font_big), "%d", (int) id(strokes_out).state);
+          it.printf(0, 39, id(font_small), "SPM");
+          break;
+        case ${page_split}: {
+          //500m
+          uint32_t secs = (uint32_t) id(split_out).state;
+          it.printf(0, -6, id(font_big), "%" PRIu32 ":%02" PRIu32, (secs / 60) % 60, secs % 60);
+          it.printf(0, 39, id(font_small), "500m");
+          break;
+        }
+        case ${page_pulse}:
+          //puls
+          it.printf(0, -6, id(font_big), "%d", (int) id(heartbeat));
+          it.printf(0, 39, id(font_small), "Puls");
+          break;
+        default: {
+          //uhrzeit
+          ESPTime t = id(sntp_time).now();
+          if (t.is_valid()) {
+            it.strftime(0, -6, id(font_big), "%H:%M", t);
+          } else {
+            it.printf(0, -6, id(font_big), "--:--");
+          }
+          it.printf(0, 39, id(font_small), "Uhrzeit");
+          break;
+        }
+      }
 
 rowing_machine:
   id: my_rower
@@ -487,11 +495,10 @@ rowing_machine:
   #rowing start -> cycle stats
   on_press:
     then:
-      - lambda: |-
-          id(value_to_show)=0;
+      - lambda: 'id(value_to_show) = ${page_distance};'
+      - component.update: my_display
 
   #rowing stop -> display time
   on_release:
     then:
-      - lambda: |-
-          id(value_to_show)=99;
+      - lambda: 'id(value_to_show) = ${page_clock};'
