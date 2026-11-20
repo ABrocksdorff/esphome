@@ -81,7 +81,7 @@ sensor:
     topic: puls/sensor/pulse/state
     on_value:
       lambda: |-
-        id(last_heartbeat_ms)=millis();
+        id(last_heartbeat_ms) = App.get_loop_component_start_time();
         id(heartbeat)=x;
 
   - platform: mqtt_subscribe
