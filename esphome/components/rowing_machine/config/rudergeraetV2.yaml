@@ -475,7 +475,7 @@ rowing_machine:
   id: my_rower
   name: rower
   internal_filter: 2ms
-  timeout: 5s
+  timeout: 30s
   pin:
     number: D5
     inverted: true
