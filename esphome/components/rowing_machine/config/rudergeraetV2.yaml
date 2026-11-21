@@ -413,13 +413,14 @@ time:
     timezone: Europe/Berlin
 
 font:
-  # these TTFs carry no verifiable family name and their trailing STAT table runs past EOF
+  # DejaVu Sans Mono Bold 2.37, standing in for Roboto Mono: the Roboto Mono TTFs committed before
+  # *.ttf was marked binary lost bytes to the CRLF filter and cannot be recovered
 
-  - file: "RobotoMono-Bold.ttf"
+  - file: "DejaVuSansMono-Bold.ttf"
     id: font_ui_big
     size: 40
 
-  - file: "RobotoMono-Bold.ttf"
+  - file: "DejaVuSansMono-Bold.ttf"
     id: font_ui_small
     size: 20
 
