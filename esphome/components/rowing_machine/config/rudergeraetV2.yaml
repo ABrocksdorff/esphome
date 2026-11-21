@@ -387,7 +387,8 @@ text_sensor:
 i2c:
   sda: D1
   scl: D2
-  frequency: 100kHz
+  # ponytail: 100kHz made the 128x64 frame write ~100ms, and the page redraw runs inside a loop()
+  frequency: 400kHz
 
 interval:
   - interval: 1s
