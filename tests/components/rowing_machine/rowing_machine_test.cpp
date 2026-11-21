@@ -321,16 +321,17 @@ class RowingProbe : public RowingMachine {
   }
 
   /// Leaves behind the state one accepted pulse produces: the width in microseconds, and
-  /// the same instant stamped in both clocks the handler writes.
+  /// the same instant stamped in both clocks the handler writes, queued for loop() the way
+  /// the handler queues it.
   void feed_pulse(uint32_t now_ms, uint32_t pulse_width_us) {
-    const uint32_t pulses = this->total_pulses_ + 1;
-    this->total_pulses_ = pulses;
+    const uint32_t edge_us = now_ms * MICROSECONDS_PER_MILLISECOND;
+    RowingMachine::queue_edge(this, edge_us, now_ms, pulse_width_us);
     this->pulse_width_us_ = pulse_width_us;
     this->pin_is_high_ = false;
     this->has_detected_edge_ = true;
-    this->last_detected_edge_us_ = now_ms * MICROSECONDS_PER_MILLISECOND;
+    this->last_detected_edge_us_ = edge_us;
     this->has_valid_low_edge_ = true;
-    this->last_valid_low_edge_us_ = now_ms * MICROSECONDS_PER_MILLISECOND;
+    this->last_valid_low_edge_us_ = edge_us;
     this->last_valid_low_edge_ms_ = now_ms;
   }
 
@@ -352,6 +353,9 @@ class RowingProbe : public RowingMachine {
   }
   uint32_t pulse_count() const { return this->total_pulses_; }
   uint32_t measured_width_us() const { return this->pulse_width_us_; }
+  size_t edge_queue_size() const { return EDGE_RING_SIZE; }
+  uint32_t edges_dropped() const { return this->edges_dropped_; }
+  size_t force_window_count() const { return this->rpm_window_count_; }
   float drive_length_ms() const { return this->drive_length_filter_.value(); }
   uint32_t stroke_count() const { return this->total_strokes_; }
   float flywheel_rpm() const { return this->avg_rpm_; }
@@ -1413,6 +1417,66 @@ TEST(RowingEdge, LevelChangeShorterThanTheFilterIsNotAPulse) {
   rower.edge(true, 1000000);
   rower.edge(false, 1001000);
   EXPECT_EQ(rower.pulse_count(), 1u);
+}
+
+TEST(RowingEdge, ABlockedPassDrainsEveryEdgeAndDropsTheOldest) {
+  // Sixteen magnets at 300 rpm edge every 12.5 ms, so a pass blocked for a second - a display
+  // redraw, a slow MQTT socket - queues eighty edges behind the one this loop used to read. The
+  // handler keeps every stamp now, and loop() drains them oldest first, so the force window ends up
+  // with one entry per accepted edge instead of one per pass, the phase machine sees the pulses in
+  // the order they fell, and a stream sample carries one magnet gap rather than the whole blocked
+  // stretch. The count and the intervals stay the handler's own figures: nothing is counted twice.
+  // The queue is one wheel revolution deep, so a pass that queued more edges than that is a wheel
+  // faster than any erg turns: the oldest stamps go, counted once, and the edge at the gap is left
+  // without an interval to measure instead of inventing a wheel that stopped dead.
+  RowingProbe rower(16, TEST_FILTER_US, TEST_TIMEOUT_US, 0.0f);  // clamp off: a steadily turning wheel
+  text_sensor::TextSensor curve;
+  rower.set_curve_sensor(&curve);
+  constexpr uint32_t period_us = 12500;  // 300 rpm at 16 magnets: 6.25 ms a sensor level
+  uint32_t at_us = 1000000;
+  const auto feed_edges = [&](uint32_t pulses) {
+    for (uint32_t pulse = 0; pulse < pulses; pulse++) {
+      rower.edge(false, at_us);
+      at_us += period_us / 2;
+      rower.edge(true, at_us);
+      at_us += period_us / 2;
+    }
+  };
+
+  // The handler confirms a pulse once the level has held past the filter, so one edge pair on its
+  // own is not a pulse yet.
+  feed_edges(1);
+  EXPECT_EQ(rower.pulse_count(), 0u);
+  feed_edges(1);
+  rower.run_loop(at_us / MICROSECONDS_PER_MILLISECOND);
+  EXPECT_EQ(rower.pulse_count(), 1u);
+  EXPECT_EQ(rower.force_window_count(), 0u);  // it has no earlier edge to measure a width against
+
+  // Eight edges arrive while the loop is blocked; one pass then reads every one of them.
+  feed_edges(8);
+  EXPECT_EQ(rower.pulse_count(), 9u);
+  EXPECT_EQ(rower.force_window_count(), 0u);  // nothing drained yet
+  rower.run_loop(at_us / MICROSECONDS_PER_MILLISECOND);
+  EXPECT_EQ(rower.force_window_count(), 8u);  // one entry per edge, not one per pass
+  EXPECT_EQ(rower.pulse_count(), 9u);
+  EXPECT_NEAR(rower.measured_rpm(), 300.0f, 0.01f);
+  EXPECT_EQ(rower.edges_dropped(), 0u);
+  // The one sample that pass gets to send (the stream's 25 ms cap holds back the rest) belongs to a
+  // single edge: a 12 ms gap, not the ~100 ms the blocked stretch used to report as one pulse.
+  EXPECT_EQ(stream_value(curve.get_state(), R"("gap":)"), "12");
+  EXPECT_EQ(stream_value(curve.get_state(), R"("p":)"), "1");
+
+  // More edges in one pass than the queue holds, which needs a wheel past 3750 rpm.
+  const uint32_t queue_depth = rower.edge_queue_size();
+  const uint32_t counted_before = rower.pulse_count();
+  feed_edges(queue_depth + 6);
+  rower.run_loop(at_us / MICROSECONDS_PER_MILLISECOND);
+  EXPECT_EQ(rower.pulse_count(), counted_before + queue_depth + 6);  // the handler still saw them all
+  EXPECT_EQ(rower.edges_dropped(), 6u);
+  // The newest edge is still measured over one magnet gap, not over the stretch the queue lost, and
+  // the window is full rather than stretched.
+  EXPECT_NEAR(rower.measured_rpm(), 300.0f, 0.01f);
+  EXPECT_EQ(rower.force_window_count(), FORCE_RATE_HISTORY);
 }
 
 TEST(RowingPhase, ResetWhileRunningKeepsTheSessionLive) {

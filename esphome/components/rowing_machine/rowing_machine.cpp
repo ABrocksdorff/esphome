@@ -25,10 +25,7 @@ void RowingMachine::loop() {
   this->tick_ms_ = now;
 
   // The edge state below belongs to the interrupt handler; this loop only reads it.
-  const uint32_t low_edge_us = this->last_valid_low_edge_us_;
   const uint32_t low_edge_ms = this->last_valid_low_edge_ms_;
-  const bool new_pulse = this->low_edge_dedupe_.next(low_edge_us);
-
   // A pulse stamped after this tick is not a gap, so the subtraction is guarded against
   // wrapping into an enormous silence that would end a rowing spell.
   if (this->has_valid_low_edge_ && low_edge_ms <= now &&
@@ -41,20 +38,46 @@ void RowingMachine::loop() {
     return;
   }
 
-  if (!new_pulse) {
-    return;
+  // Drain the queue oldest first, so the phase machine sees the pulses in the order they happened.
+  // Reading the write position once means an edge arriving during this pass waits for the next one.
+  const uint32_t queued = this->total_pulses_;
+  if (queued - this->edges_read_ > EDGE_RING_SIZE) {
+    // This pass was blocked for longer than a wheel revolution, so the oldest stamps are already
+    // overwritten. What survives keeps the interval the handler measured for it, so nothing wrong is
+    // measured for the stretch that was lost: its edges simply never reached the force window.
+    const uint32_t lost = queued - this->edges_read_ - EDGE_RING_SIZE;
+    this->edges_read_ += lost;
+    if (this->edges_dropped_ == 0) {
+      ESP_LOGW(TAG, "Edge queue overflowed, dropping the oldest %" PRIu32 " flywheel edges", lost);
+    }
+    this->edges_dropped_ += lost;
   }
 
-  this->edge_ms_ = low_edge_ms;
-  this->edge_microseconds_ = low_edge_us;
-  this->edge_pulse_width_us_ = this->pulse_width_us_;
+  while (this->edges_read_ != queued) {
+    const uint32_t slot = this->edges_read_ % EDGE_RING_SIZE;
+    // ponytail: copied field by field. The handler can only land on this slot mid-copy once the
+    // queue has already overflowed, which the branch above logs; shielding the read would lengthen
+    // the window the magnet pulse is deaf to, which costs far more than it saves.
+    const volatile EdgeSample &slot_ref = this->edge_ring_[slot];
+    const EdgeSample edge{slot_ref.edge_us, slot_ref.edge_ms, slot_ref.period_us};
+    this->handle_edge_(edge, this->edges_read_ + 1);
+    this->edges_read_++;
+  }
+}
+
+void RowingMachine::handle_edge_(const EdgeSample &edge, uint32_t pulse) {
+  this->edge_ms_ = edge.edge_ms;
+  this->edge_microseconds_ = edge.edge_us;
+  this->edge_pulse_width_us_ = edge.period_us;
   this->edge_delta_t_ms_ = this->edge_ms_ - this->last_edge_ms_;
-  this->tick_delta_t_ms_ = now - this->last_tick_ms_;
-  this->total_pulses_at_edge_ = this->total_pulses_;
+  // Recomputed for every queued edge: a pass that drained several of them spends its session clock
+  // on the first and nothing on the rest, because last_tick_ms_ moves with each edge taken.
+  this->tick_delta_t_ms_ = this->tick_ms_ - this->last_tick_ms_;
+  this->total_pulses_at_edge_ = pulse;
 
   if (this->edge_pulse_width_us_ == 0) {
-    // The first pulse since boot has no earlier edge to measure a width against, so there
-    // is no flywheel speed to take from it yet.
+    // The first pulse since boot has no earlier edge to measure a width against, so there is no
+    // flywheel speed to take from it yet.
     return;
   }
 
@@ -67,13 +90,13 @@ void RowingMachine::loop() {
   // Every accepted pulse joins the force window, release pulses included: at the catch the
   // reference the force needs is the quiet tail before the drive. The interval the rpm was measured
   // over travels with it, because that is what says whether the reference is still honest.
-  this->remember_rpm_(low_edge_us, this->edge_pulse_width_us_, this->raw_rpm_);
+  this->remember_rpm_(this->edge_microseconds_, this->edge_pulse_width_us_, this->raw_rpm_);
 
   this->handle_running_();
   this->publish_target_();
 
   this->last_edge_ms_ = this->edge_ms_;
-  this->last_tick_ms_ = now;
+  this->last_tick_ms_ = this->tick_ms_;
   this->last_avg_rpm_ = this->avg_rpm_;
   this->last_clamped_rpm_ = this->clamped_rpm_;
   this->last_power_raw_ = this->power_raw_;
@@ -631,15 +654,15 @@ void IRAM_ATTR RowingMachine::record_edge(RowingMachine *machine, bool level, ui
       machine->pin_is_high_ = true;
     } else {
       // A pulse is complete when a long enough low level follows a valid one.
-      const uint32_t pulses = machine->total_pulses_ + 1;
-      machine->total_pulses_ = pulses;
-      if (machine->has_valid_low_edge_) {
-        machine->pulse_width_us_ = machine->last_detected_edge_us_ - machine->last_valid_low_edge_us_;
-      }
+      const uint32_t period_us =
+          machine->has_valid_low_edge_ ? machine->last_detected_edge_us_ - machine->last_valid_low_edge_us_ : 0;
+      machine->pulse_width_us_ = period_us;  // the newest one; loop() reads the queue
       machine->has_valid_low_edge_ = true;
       machine->last_valid_low_edge_us_ = machine->last_detected_edge_us_;
       machine->last_valid_low_edge_ms_ = now_ms;
       machine->pin_is_high_ = false;
+      // Queued last, so loop() never sees an edge whose stamps are not written yet.
+      queue_edge(machine, machine->last_detected_edge_us_, now_ms, period_us);
     }
   }
   machine->has_detected_edge_ = true;

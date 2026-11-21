@@ -436,6 +436,41 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   /// loop measures - so the host tests can feed a pulse train directly.
   static void record_edge(RowingMachine *machine, bool level, uint32_t now_us, uint32_t now_ms);
 
+  // The accepted edges, queued by the handler for loop() to drain in the order they happened: the
+  // phase machine and the force window only land their boundaries right if they see every pulse.
+  // Each entry is what the single latest-edge slot used to hold - both stamps of the edge plus the
+  // interval the handler measured to it - so nothing is measured or counted a second time. Both
+  // queue positions count accepted edges since boot, so the entry at position p is pulse p + 1.
+  // The queue is one wheel revolution deep, so losing edges needs a wheel over 3750 rpm; a pass
+  // blocked that long simply loses the oldest entries, and the ones that survive keep their own
+  // true intervals.
+  // Both clocks are kept because the handler stamps the microsecond one at the edge and the
+  // millisecond one when it confirms the pulse: mixing them reads that difference as part of a gap.
+  // ponytail: 12 bytes per magnet; a 64 magnet wheel pays 768 bytes
+  struct EdgeSample {
+    uint32_t edge_us;
+    uint32_t edge_ms;
+    uint32_t period_us;
+  };
+  static_assert(sizeof(EdgeSample) == 12, "the edge queue's RAM cost is EDGE_RING_SIZE of these");
+#ifdef ROWING_MACHINE_EDGE_RING_SIZE
+  static constexpr size_t EDGE_RING_SIZE = static_cast<size_t>(ROWING_MACHINE_EDGE_RING_SIZE);
+#else
+  static constexpr size_t EDGE_RING_SIZE = MAX_MAGNETS;  // the host tests have no codegen to size it
+#endif
+  static void IRAM_ATTR queue_edge(RowingMachine *machine, uint32_t edge_us, uint32_t edge_ms, uint32_t period_us) {
+    const uint32_t position = machine->total_pulses_;
+    const uint32_t slot = position % EDGE_RING_SIZE;
+    machine->edge_ring_[slot].edge_us = edge_us;
+    machine->edge_ring_[slot].edge_ms = edge_ms;
+    machine->edge_ring_[slot].period_us = period_us;
+    machine->total_pulses_ = position + 1;
+  }
+
+  /// The whole reading path of one accepted pulse: its interval, rpm, force, phase transitions and
+  /// stream sample. Its interval is 0 for the first pulse of a boot, which has no earlier edge to
+  /// measure a width against.
+  void handle_edge_(const EdgeSample &edge, uint32_t pulse);
   void handle_running_();
   void handle_stopped_();
   void handle_drive_phase_();
@@ -516,12 +551,18 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   volatile uint32_t last_detected_edge_us_{0};
   volatile uint32_t last_valid_low_edge_us_{0};
   volatile uint32_t last_valid_low_edge_ms_{0};
-  volatile uint32_t pulse_width_us_{0};
-  volatile uint32_t total_pulses_{0};
+  volatile uint32_t pulse_width_us_{0};  // the newest interval; loop() takes each one from the queue
+  volatile uint32_t total_pulses_{0};    // accepted edges since boot, and the queue's write position
   volatile bool pin_is_high_{false};
   volatile bool has_detected_edge_{false};
   volatile bool has_valid_low_edge_{false};
-  Deduplicator<uint32_t> low_edge_dedupe_;
+
+  // The edge queue: see EdgeSample and queue_edge above. The handler writes at `total_pulses_` and
+  // loop() reads up to `edges_read_`; `edges_dropped_` counts the entries the handler overwrote
+  // before loop() could read them.
+  std::array<volatile EdgeSample, EDGE_RING_SIZE> edge_ring_{};
+  uint32_t edges_read_{0};
+  uint32_t edges_dropped_{0};
 
   // the pulse being processed
   uint32_t tick_ms_{0};
