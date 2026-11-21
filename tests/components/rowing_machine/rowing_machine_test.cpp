@@ -195,27 +195,26 @@ TEST(TrapezoidIntegrator, ResetClearsTheAccumulator) {
 
 TEST(FormatCurveJson, WritesTheDocumentedFields) {
   char buf[CURVE_JSON_MAX_LEN];
-  const size_t len = format_curve_json(buf, sizeof(buf), 12, 850, 250, 95.2f, 400, false, 96.4f);
-  EXPECT_EQ(len, 65u);
-  EXPECT_EQ(std::string(buf, len), R"({"p":12,"ms":850,"N":250,"rpm":95.2,"gap":400,"drive":0,"F":96.4})");
+  const size_t len = format_curve_json(buf, sizeof(buf), 12, 850, 95.2f, 400, false, 96.4f);
+  EXPECT_EQ(len, 57u);
+  EXPECT_EQ(std::string(buf, len), R"({"p":12,"ms":850,"rpm":95.2,"gap":400,"drive":0,"F":96.4})");
 }
 
 TEST(FormatCurveJson, NegativeForceIsKept) {
   char buf[CURVE_JSON_MAX_LEN];
-  format_curve_json(buf, sizeof(buf), 0, 0, -7, 600.0f, 0, true, -12.5f);
-  EXPECT_EQ(std::string(buf), R"({"p":0,"ms":0,"N":-7,"rpm":600.0,"gap":0,"drive":1,"F":-12.5})");
+  format_curve_json(buf, sizeof(buf), 0, 0, 600.0f, 0, true, -12.5f);
+  EXPECT_EQ(std::string(buf), R"({"p":0,"ms":0,"rpm":600.0,"gap":0,"drive":1,"F":-12.5})");
 }
 
 TEST(FormatCurveJson, WorstCaseFillsTheBufferExactly) {
   char buf[CURVE_JSON_MAX_LEN];
-  const size_t len =
-      format_curve_json(buf, sizeof(buf), UINT32_MAX, UINT32_MAX, INT32_MIN, 59999.9f, UINT32_MAX, true, -3.1e9f);
+  const size_t len = format_curve_json(buf, sizeof(buf), UINT32_MAX, UINT32_MAX, 59999.9f, UINT32_MAX, true, -3.1e9f);
   EXPECT_EQ(len, CURVE_JSON_MAX_LEN - 1);
 }
 
 TEST(FormatCurveJson, TooSmallBufferYieldsNothing) {
   char buf[8];
-  EXPECT_EQ(format_curve_json(buf, sizeof(buf), 12, 850, 250, 95.2f, 400, false, 96.4f), 0u);
+  EXPECT_EQ(format_curve_json(buf, sizeof(buf), 12, 850, 95.2f, 400, false, 96.4f), 0u);
 }
 
 TEST(FormatTargetJson, WritesThePassedSplit) {
@@ -495,7 +494,7 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
   // The release that opens the session starts the drive, and that is the first sample.
   rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0,"rpm":600.0,"gap":1000,"drive":1,"F":0.0})");
+  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"rpm":600.0,"gap":1000,"drive":1,"F":0.0})");
 
   // The drive ends. The rate of this pulse is taken across the force window, and the newest pulse
   // old enough is the one that opened the drive 1.6 s back: 600 down to 560.7 rpm over that span is
@@ -503,16 +502,14 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
   // newtons stay positive rather than reading the short closing interval as a hard brake.
   rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
-  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"N":0,"rpm":560.7,"gap":1600,"drive":1,"F":308.1})");
+  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"rpm":560.7,"gap":1600,"drive":1,"F":308.1})");
 
-  // The release ends: first the marker that opens the new drive, then the first sample of
-  // that drive, whose force is positive because the pull is speeding the flywheel up.
+  // The release ends: first the marker that opens the new drive, then the first sample of that
+  // drive, measured across the whole drive that preceded the marker. Its newtons are 0 because the
+  // phase only flips after the force is computed; the pull's first reading is the next pulse.
   rower.feed_pulse(4200, 90000);
   rower.run_loop(4200);
-  const std::string &resumed = curve.get_state();
-  ASSERT_TRUE(resumed.starts_with(R"({"p":1,"ms":1600,"N":)"));
-  const size_t force_pos = resumed.find(R"("N":)") + 4;
-  EXPECT_GT(std::strtol(resumed.c_str() + force_pos, nullptr, 10), 0);
+  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"rpm":666.7,"gap":1600,"drive":1,"F":0.0})");
 }
 
 TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
@@ -525,34 +522,34 @@ TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
   // The release that opens the session ends a phase, so its marker is never throttled.
   rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"N":0,"rpm":600.0,"gap":1000,"drive":1,"F":0.0})");
+  EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"rpm":600.0,"gap":1000,"drive":1,"F":0.0})");
 
   // The first edge of the drive reports itself. The two that follow inside the 100 ms window
   // would report {"p":2,"ms":50,..} and {"p":3,"ms":80,..} but never reach the text sensor.
   rower.feed_pulse(1020, 100000);
   rower.run_loop(1020);
-  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":1,"ms":20,"N":)"));
+  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":1,"ms":20,"rpm":)"));
   rower.feed_pulse(1050, 100000);
   rower.run_loop(1050);
   rower.feed_pulse(1080, 100000);
   rower.run_loop(1080);
-  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":1,"ms":20,"N":)"));
+  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":1,"ms":20,"rpm":)"));
 
   // Past the window the next mid-drive sample arrives, carrying the edges it replaced.
   rower.feed_pulse(1200, 100000);
   rower.run_loop(1200);
-  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":4,"ms":200,"N":)"));
+  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":4,"ms":200,"rpm":)"));
 
   // A sample just before the drive ends ...
   rower.feed_pulse(1550, 100000);
   rower.run_loop(1550);
-  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":5,"ms":550,"N":)"));
+  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":5,"ms":550,"rpm":)"));
 
   // ... and the sample that ends the drive 50 ms later, still inside the window. It closes a
   // phase, so it is delivered unthrottled and reports the whole drive.
   rower.feed_pulse(1600, 107000);
   rower.run_loop(1600);
-  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"N":0,"rpm":560.7,"gap":50,"drive":1,"F":215.4})");
+  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"rpm":560.7,"gap":50,"drive":1,"F":215.4})");
 
   // The entity reports the peak of the drive that just closed, not that closing sample. The pull
   // held the wheel at a steady 600 rpm, and inside a 600 ms drive no pulse is old enough for the
@@ -1044,6 +1041,40 @@ TEST(RowingForce, ThePulleyRigsSixPullsReadItsKnownForce) {
   std::printf("six pulls pooled: %+.1f N over %d samples, worst peak %+.1f N\n",
               pooled / static_cast<float>(pooled_scored), pooled_scored, pooled_peak);
   EXPECT_NEAR(pooled / static_cast<float>(pooled_scored), rig_newtons, 0.1f * rig_newtons);
+}
+
+TEST(RowingForce, ThePulleyRigsHandleWattsAreItsForceTimesCordSpeed) {
+  // The same six pulls read as watts. The entity publishes the mean of F * v_cord over the closed
+  // drive, v_cord being the drum surface: drum_radius * 2*pi*rpm/60. The pull took the wheel to
+  // 49-52 rpm, where the cord runs at 0.31 m/s, so the anchor the rig sets is 49.7 N * 0.314 m/s.
+  constexpr float rig_newtons = 49.7f;
+  const float anchor_watts = rig_newtons * calc_cord_speed(50.0f, DEFAULT_DRUM_RADIUS);  // 15.6 W
+  for (const PulleyPull &pull : PULLEY_PULLS) {
+    RowingProbe rower(4);
+    sensor::Sensor watts;
+    rower.set_handle_power_sensor(&watts);
+    uint32_t now_ms = 1000;
+    float fastest = 0.0f;
+    for (uint8_t pulse = 0; pulse < pull.count; pulse++) {
+      const uint32_t period_ms =
+          static_cast<uint32_t>(60000.0f / static_cast<float>(pull.rpm[pulse] * rower.magnet_count()));
+      if (pulse > 0) {
+        now_ms += period_ms;
+      }
+      rower.feed_pulse(now_ms, period_ms * MICROSECONDS_PER_MILLISECOND);
+      rower.run_loop(now_ms);
+      fastest = std::max(fastest, rower.newtons() * calc_cord_speed(rower.measured_rpm(), rower.wheel_drum_radius()));
+    }
+    std::printf("pull %ld: %+.1f W mean over the drive, %+.1f W at its fastest pulse\n",
+                static_cast<long>(&pull - PULLEY_PULLS), watts.get_state(), fastest);
+    // The anchor: the pull's own force at the wheel's fastest honest pulse against 49.7 N at 50 rpm.
+    EXPECT_NEAR(fastest, anchor_watts, 0.2f * anchor_watts);
+    // What the entity publishes is the mean over the whole drive, and that drive carries the
+    // guarded catch pulses and the slow start: never above the fastest instant, and measured here
+    // never below half of it.
+    EXPECT_LE(watts.get_state(), fastest);
+    EXPECT_GE(watts.get_state(), 0.4f * fastest);
+  }
 }
 
 TEST(RowingForce, AWindowStillRefillingMeasuresNoNewtons) {

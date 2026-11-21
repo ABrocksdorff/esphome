@@ -135,8 +135,7 @@ void RowingMachine::handle_running_() {
     this->last_curve_ms_ = this->tick_ms_;
     const uint32_t phase_in_ms = driving ? this->drive_in_ms_ : this->release_in_ms_;
     const uint32_t phase_in_pulses = driving ? this->drive_in_pulses_ : this->release_in_pulses_;
-    this->publish_curve_(this->total_pulses_at_edge_ - phase_in_pulses, this->edge_ms_ - phase_in_ms,
-                         this->curve_force_());
+    this->publish_curve_(this->total_pulses_at_edge_ - phase_in_pulses, this->edge_ms_ - phase_in_ms);
   }
 }
 
@@ -163,6 +162,8 @@ void RowingMachine::handle_stopped_() {
   this->power_filter_.reset();
   this->handle_force_ = 0.0f;
   this->handle_force_peak_ = 0.0f;
+  this->drive_work_j_ = 0.0f;
+  this->handle_power_ = 0.0f;
   this->rpm_window_count_ = 0;
   this->rpm_window_head_ = 0;
   this->last_avg_rpm_ = 0.0f;
@@ -191,8 +192,13 @@ void RowingMachine::handle_drive_phase_() {
     this->release_in_pulses_ = this->total_pulses_at_edge_;
     this->drive_length_filter_.apply(static_cast<float>(duration_ms));
     const uint32_t drive_pulses = this->total_pulses_at_edge_ - this->drive_in_pulses_;
+    // The drive's mean handle watts: what its engaged cord carried, over the whole drive length
+    // including the pulses the force guard found no honest rate for. duration_ms is at least
+    // MIN_DRIVE_DURATION_MS here.
+    this->handle_power_ =
+        this->drive_work_j_ * static_cast<float>(MILLISECONDS_PER_SECOND) / static_cast<float>(duration_ms);
     if (this->curve_enabled_) {
-      this->publish_curve_(drive_pulses, duration_ms, 0);
+      this->publish_curve_(drive_pulses, duration_ms);
     }
     this->set_drive_phase_(false);
 #ifdef USE_SENSOR
@@ -210,10 +216,11 @@ void RowingMachine::handle_release_phase_() {
   if (this->avg_rpm_ > this->last_avg_rpm_ && duration_ms > MIN_RELEASE_DURATION_MS) {
     this->set_release_phase_(false);
     this->set_drive_phase_(true);
-    // The pull starts here, so the drive's peak force starts with it.
+    // The pull starts here, so the drive's peak force and its work total start with it.
     this->handle_force_peak_ = 0.0f;
+    this->drive_work_j_ = 0.0f;
     if (this->curve_enabled_) {
-      this->publish_curve_(0, 0, 0);
+      this->publish_curve_(0, 0);
     }
     if (this->has_valid_stroke_) {
       this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, true);
@@ -222,8 +229,7 @@ void RowingMachine::handle_release_phase_() {
       this->drive_in_ms_ = this->last_edge_ms_;
       this->drive_in_pulses_ = this->last_total_pulses_;
       if (this->curve_enabled_) {
-        this->publish_curve_(this->total_pulses_at_edge_ - this->drive_in_pulses_, this->edge_delta_t_ms_,
-                             this->curve_force_());
+        this->publish_curve_(this->total_pulses_at_edge_ - this->drive_in_pulses_, this->edge_delta_t_ms_);
       }
       this->release_length_filter_.apply(static_cast<float>(duration_ms));
       this->total_strokes_++;
@@ -317,6 +323,11 @@ void RowingMachine::update_handle_force_() {
   this->handle_force_ = calc_handle_force(this->raw_rpm_, rpm_rate, this->inertia_, this->drum_radius_,
                                           this->parasitic_torque_, this->drag_scale_);
   this->handle_force_peak_ = std::max(this->handle_force_peak_, this->handle_force_);
+  // Force and rpm are both means over the interval that produced this pulse, so the rectangle over
+  // that interval is the honest area under F*v; a trapezoid would pair two different intervals. A
+  // braking wheel (negative F) pays work back rather than adding it.
+  this->drive_work_j_ += this->handle_force_ * calc_cord_speed(this->raw_rpm_, this->drum_radius_) *
+                         static_cast<float>(this->edge_delta_t_ms_) / MILLISECONDS_PER_SECOND;
 }
 
 void RowingMachine::update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter) {
@@ -352,14 +363,6 @@ void RowingMachine::set_release_phase_(bool active) {
   if (this->release_out_ != nullptr) {
     this->release_out_->publish_state(active);
   }
-}
-
-int32_t RowingMachine::curve_force_() const {
-  if (this->edge_delta_t_ms_ == 0) {
-    return 0;
-  }
-  const float power_change = (this->power_raw_ - this->last_power_raw_) / static_cast<float>(this->edge_delta_t_ms_);
-  return static_cast<int32_t>(lroundf(power_change * CURVE_FORCE_SCALE));
 }
 
 void RowingMachine::publish_all_() {
@@ -400,6 +403,10 @@ void RowingMachine::publish_force_() {
     // The peak of the drive that just ended: by the pulse that closes it the pull is over, so the
     // sample of that instant is not the stroke's figure.
     this->force_out_->publish_state(this->handle_force_peak_);
+  }
+  if (this->handle_power_out_ != nullptr) {
+    // The mean of the drive that just ended, not the watts at the pulse that closed it.
+    this->handle_power_out_->publish_state(this->handle_power_);
   }
 #endif
 }
@@ -464,14 +471,14 @@ void RowingMachine::publish_target_() {
 #endif
 }
 
-void RowingMachine::publish_curve_(uint32_t pulses, uint32_t duration_ms, int32_t force) {
+void RowingMachine::publish_curve_(uint32_t pulses, uint32_t duration_ms) {
 #ifdef USE_TEXT_SENSOR
   if (this->curve_out_ == nullptr) {
     return;
   }
   char buf[CURVE_JSON_MAX_LEN];
-  const size_t len = format_curve_json(buf, sizeof(buf), pulses, duration_ms, force, this->raw_rpm_,
-                                       this->edge_delta_t_ms_, this->is_drive_phase_, this->handle_force_);
+  const size_t len = format_curve_json(buf, sizeof(buf), pulses, duration_ms, this->raw_rpm_, this->edge_delta_t_ms_,
+                                       this->is_drive_phase_, this->handle_force_);
   if (len > 0) {
     this->curve_out_->publish_state(buf, len);
   }
@@ -498,6 +505,9 @@ void RowingMachine::publish_initial_states_() {
   }
   if (this->force_out_ != nullptr) {
     this->force_out_->publish_state(0.0f);
+  }
+  if (this->handle_power_out_ != nullptr) {
+    this->handle_power_out_->publish_state(0.0f);
   }
   if (this->distance_out_ != nullptr) {
     this->distance_out_->publish_state(0.0f);
@@ -526,6 +536,8 @@ void RowingMachine::reset() {
   this->power_filter_.reset();
   this->handle_force_ = 0.0f;
   this->handle_force_peak_ = 0.0f;
+  this->drive_work_j_ = 0.0f;
+  this->handle_power_ = 0.0f;
   this->drive_length_filter_.reset();
   this->release_length_filter_.reset();
   this->distance_integrator_.reset();

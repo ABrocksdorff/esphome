@@ -78,8 +78,6 @@ static constexpr uint32_t SPLIT_DISTANCE_M = 500;
 // number the speed formula and the drag sensor report.
 static constexpr float DRAG_SPEED_SCALE = 1000.0f;
 static constexpr float DRAG_SENSOR_SCALE = 1000000.0f;
-// Scale turning a power change over milliseconds into a per-second force figure.
-static constexpr float CURVE_FORCE_SCALE = 1000.0f;
 // Seeds the drag model at boot and on a reset; the drag sensor reports 300.
 static constexpr float DEFAULT_DRAG = -0.0003f;
 // Exponential moving average strengths: the lower the value, the slower a reading
@@ -111,15 +109,15 @@ static constexpr size_t FORCE_RATE_HISTORY = 16;
 // stroke shape.
 // ponytail: fixed rate, a config knob only if someone needs a different one
 static constexpr uint32_t CURVE_MIN_INTERVAL_MS = 100;
-// Worst case for one stream sample is 107 characters, so the buffer needs 108 with the NUL:
-// 45 of braces, commas and key names; p, ms and gap at ten digits each (the uint32 extremes,
-// unsigned so no sign); N at eleven (INT32_MIN is ten digits and a minus); rpm at seven, because
-// the pulse filter floors a gap at 1 ms and 60 000 000 / 1000 is under 60 000 rpm; the drive flag
-// at one; and F at one decimal, thirteen for its schema ceiling with the minus - a raw rpm under
-// 60 000 can change by that much across the 1 ms gap floor, so the largest figure is
-// 5 kg m^2 * 60 000 000 rpm/s * 2*pi/60 / 0.01 m, about 3.1e9 newtons, ten digits, a point and a
-// decimal, and F is negative whenever the cord is engaged while the wheel is braking.
-static constexpr size_t CURVE_JSON_MAX_LEN = 108;
+// Worst case for one stream sample is 91 characters, so the buffer needs 92 with the NUL: 40 of
+// braces, commas and key names; p, ms and gap at ten digits each (the uint32 extremes,
+// unsigned so no sign); rpm at seven, because the pulse filter floors a gap at 1 ms and
+// 60 000 000 / 1000 is under 60 000 rpm; the drive flag at one; and F at one decimal, thirteen for
+// its schema ceiling with the minus - a raw rpm under 60 000 can change by that much across the
+// 1 ms gap floor, so the largest figure is 5 kg m^2 * 60 000 000 rpm/s * 2*pi/60 / 0.01 m, about
+// 3.1e9 newtons, ten digits, a point and a decimal, and F is negative whenever the cord is engaged
+// while the wheel is braking.
+static constexpr size_t CURVE_JSON_MAX_LEN = 92;
 // Worst case for the target JSON is 32 characters, so two bytes are spare.
 static constexpr size_t TARGET_JSON_MAX_LEN = 34;
 
@@ -290,6 +288,14 @@ inline float calc_handle_force(float rpm, float rpm_rate, float inertia, float d
   return (inertia * omega_rate + parasitic_torque) / drum_radius;
 }
 
+/// Cord speed in m/s at the handle: the drum surface's speed at this flywheel rpm.
+inline float calc_cord_speed(float rpm, float drum_radius) {
+  if (rpm <= 0.0f) {
+    return 0.0f;
+  }
+  return drum_radius * RPM_TO_RAD_PER_S * rpm;
+}
+
 /// Strokes per minute for a drive and a release phase of the given lengths.
 inline float calc_strokes_per_minute(float drive_ms, float release_ms) {
   const float cycle_ms = drive_ms + release_ms;
@@ -300,17 +306,16 @@ inline float calc_strokes_per_minute(float drive_ms, float release_ms) {
 }
 
 /// One sample of the flywheel stream, as
-/// `{"p":..,"ms":..,"N":..,"rpm":..,"gap":..,"drive":0|1,"F":..}`. `p` and `ms` count the pulses and
+/// `{"p":..,"ms":..,"rpm":..,"gap":..,"drive":0|1,"F":..}`. `p` and `ms` count the pulses and
 /// milliseconds since the phase `drive` names opened, `gap` is the milliseconds since the
 /// previous accepted pulse, `rpm` the rate over that gap before any filtering and `F` the handle
 /// force in newtons for that pulse, unsmoothed and zero outside a drive phase.
 /// Returns the number of characters written, or 0 if the buffer was too small.
-inline size_t format_curve_json(char *buf, size_t size, uint32_t pulses, uint32_t duration_ms, int32_t force, float rpm,
+inline size_t format_curve_json(char *buf, size_t size, uint32_t pulses, uint32_t duration_ms, float rpm,
                                 uint32_t gap_ms, bool drive, float newtons) {
-  const int written = snprintf(buf, size,
-                               R"({"p":%)" PRIu32 R"(,"ms":%)" PRIu32 R"(,"N":%)" PRId32 R"(,"rpm":%.1f,"gap":%)" PRIu32
-                               R"(,"drive":%d,"F":%.1f})",
-                               pulses, duration_ms, force, rpm, gap_ms, drive ? 1 : 0, newtons);
+  const int written = snprintf(
+      buf, size, R"({"p":%)" PRIu32 R"(,"ms":%)" PRIu32 R"(,"rpm":%.1f,"gap":%)" PRIu32 R"(,"drive":%d,"F":%.1f})",
+      pulses, duration_ms, rpm, gap_ms, drive ? 1 : 0, newtons);
   if (written < 0 || static_cast<size_t>(written) >= size) {
     return 0;
   }
@@ -400,6 +405,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void set_split_sensor(sensor::Sensor *sensor) { this->split_out_ = sensor; }
   void set_power_sensor(sensor::Sensor *sensor) { this->power_out_ = sensor; }
   void set_force_sensor(sensor::Sensor *sensor) { this->force_out_ = sensor; }
+  void set_handle_power_sensor(sensor::Sensor *sensor) { this->handle_power_out_ = sensor; }
   void set_distance_sensor(sensor::Sensor *sensor) { this->distance_out_ = sensor; }
   void set_work_sensor(sensor::Sensor *sensor) { this->work_out_ = sensor; }
   void set_strokes_sensor(sensor::Sensor *sensor) { this->strokes_out_ = sensor; }
@@ -474,9 +480,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   void publish_totals_();
   void publish_stroke_stats_();
   void publish_target_();
-  void publish_curve_(uint32_t pulses, uint32_t duration_ms, int32_t force);
-  /// Force figure of a curve sample: the power change since the previous pulse per second.
-  int32_t curve_force_() const;
+  void publish_curve_(uint32_t pulses, uint32_t duration_ms);
   void publish_initial_states_();
 
   void log_settings_() const;
@@ -550,6 +554,10 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   float last_power_raw_{0.0f};
   float handle_force_{0.0f};       // newtons for the pulse being processed
   float handle_force_peak_{0.0f};  // the largest of those over the drive phase in progress
+  // Handle work in joules over the drive in progress, and the watts that drive averaged over its
+  // own length once it closes.
+  float drive_work_j_{0.0f};
+  float handle_power_{0.0f};
   TrapezoidIntegrator distance_integrator_{1.0f / MILLISECONDS_PER_SECOND};
   TrapezoidIntegrator work_integrator_{1.0f / MILLISECONDS_PER_HOUR};
 
@@ -576,6 +584,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   sensor::Sensor *split_out_{nullptr};
   sensor::Sensor *power_out_{nullptr};
   sensor::Sensor *force_out_{nullptr};
+  sensor::Sensor *handle_power_out_{nullptr};
   sensor::Sensor *distance_out_{nullptr};
   sensor::Sensor *work_out_{nullptr};
   sensor::Sensor *strokes_out_{nullptr};

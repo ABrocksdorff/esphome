@@ -279,6 +279,12 @@ sensor:
       unit_of_measurement: "N"
       accuracy_decimals: 1
 
+    handle_power:
+      name: "Zugleistung"
+      id: handle_power_out
+      unit_of_measurement: "W"
+      accuracy_decimals: 1
+
     distance:
       name: "Strecke"
       id: distance_out

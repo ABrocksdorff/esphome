@@ -269,9 +269,9 @@ feeds the next release measurement the drift can compound until the flywheel loo
 `⬜` Observable that separates this from (c): over one long steady piece, does the reported
 `drag` fall (swirl physics, (c)) or climb (clamp compounding)? ____
 
-**(e) The curve stream's `N` field is not a force.** `curve_force_` is
-`(P_now − P_prev)/Δt_ms · 1000`, i.e. watts per second. A newton needs either `F = τ_d/r_s`
-(§9) or `F = P/v_cord`.
+**(e) Closed: the curve stream's `N` field was not a force.** `curve_force_` was
+`(P_now − P_prev)/Δt_ms · 1000`, i.e. watts per second. It has been deleted; the stream's `F` field
+and the `handle_power` entity (§15) are the newton and the watt figures now.
 
 **(f) Convex averaging.** The 5 s EMA is applied to `rpm³`, and averaging a cube is not the cube
 of the average, so a variable stroke rate reads high. The honest cycle-average power is already
@@ -321,14 +321,13 @@ including a hand-spun coast where the phase machine never transitions, capped at
 100 ms.
 
 ```
-{"p":2,"ms":420,"N":1850,"rpm":272.7,"gap":220,"drive":0}
+{"p":2,"ms":420,"rpm":272.7,"gap":220,"drive":0}
 ```
 
 | field | unit | meaning |
 |---|---|---|
 | `p` | pulses | pulses since the phase named by `drive` opened |
 | `ms` | ms | time since that phase opened, measured between accepted pulses (in a cold coast it counts from boot) |
-| `N` | **W/s, not newtons** | `(P_now − P_prev)/gap × 1000`, from the filtered model — ignore it for the fits (§6e) |
 | `rpm` | rev/min | **raw** over this gap: `60 000 000 / (pulse_width_us × magnets)`, before the EMA and before the clamp. True instant is the middle of the gap → shift each sample back by `gap/2` |
 | `gap` | ms (1 ms resolution) | time from the previous accepted pulse, the same interval `rpm` covers. Elapsed time = `t₀ + Σ gap`, so x has ±1 ms per sample |
 | `drive` | 0/1 | 1 = drive, 0 = release. The pulse that flips a phase sends the boundary marker instead of a stream sample, and that marker carries the same `rpm`/`gap`/`drive` |
@@ -377,7 +376,7 @@ with §5.
 4. **Inertia path / real force curve.** With `I_p` from E3 and `c` from E1, the drive phase gives
    the real handle force directly: `F(t) = (I_p dω_p/dt + c(ω_p−ω_w)²)/r_s`, and the honest
    cycle power `⟨τ_d ω_p⟩`. Costs `I_p`, `r_s`, `ω_swirl` as new inputs and a drive-phase
-   sampler; this is the only route that makes the `N` field mean newtons.
+   sampler; §15 is that route, taken, and §16 supplied the `I_p`.
 5. **Two-body state.** Track `ω_w` as a state and integrate `I_w dω_w/dt = …` in the loop. Needs
    `I_w`, `b`, `n` identified (E2) — only worth it if E4 shows a large still-vs-moving gap and
    there is no baffle.
@@ -394,7 +393,6 @@ with §5.
 | `DEFAULT_DRAG` (λ seed) | −3.0e-4 | ln(rpm) per ms |
 | `DRAG_SPEED_SCALE` | 1000 | inside `(−λ·1000)^(1/3)` |
 | `DRAG_SENSOR_SCALE` | 1e6 | drag sensor = `−λ·1e6` (boot reading 300 — not Concept2's drag factor) |
-| `CURVE_FORCE_SCALE` | 1000 | turns W/ms into W/s, reported as `"N"` |
 | `SPEED_SMOOTHING_MS` / `POWER_SMOOTHING_MS` | 5000 | EMA time constants |
 | `RPM_FILTER_ALPHA` / `DRAG_FILTER_ALPHA` / `DURATION_FILTER_ALPHA` | 0.6 / 0.3 / 0.3 | per pulse / per stroke / per stroke |
 | `MIN_DRIVE_DURATION_MS` / `MIN_RELEASE_DURATION_MS` | 500 / 750 | phase minimums |
@@ -639,6 +637,21 @@ their reference rpm is itself a 572 ms mean. From a 125 ms gap onwards every rea
 The figure reaches the stream as `"F"` (one decimal, unsmoothed, 0.0 whenever the phase is not a
 drive). The `force` sensor publishes the largest reading of the drive that just ended rather than
 the reading of the pulse that ended it - by that pulse the pull is over and the number is a brake.
+
+Handle power is that same force times the cord speed, `v_c = r_s · 2π rpm/60`. The firmware sums
+`F · v_c · Δt` over the drive phase in progress - a rectangle per pulse, because the force and the
+rpm are both means over the interval that produced them - and `handle_power` publishes that joule
+total divided by the drive's own length. It is a mean over the drive, not the watts at the pulse
+that closed it, and the pulses the guard found no rate for sit in the denominator as zero work.
+
+That is the second, independent witness on `power_magic`: the cube law is what the flywheel pays the
+water, `F · v_c` is what the hand puts in. They part company through a drive, where the wheel is
+being spun up, and should close up as a whole-stroke average. `handle_power` sitting persistently
+*above* the cube-law watts at the same rpm says `I_p` or `tau_para` is too high, or the coast table
+too steep; persistently *below* says the force is under-read or the cord is slipping. On the pulley
+rig of §16 the anchor is 49.7 N at 49-52 rpm, a cord at 0.31 m/s, so 15.6 W at the wheel's fastest
+pulse; over a whole drive the six-pull replay prints 7.8-10.1 W, the difference being the slow start
+and the guarded pulses of §15.
 
 ## 16. The pulley rig: an absolute pull
 

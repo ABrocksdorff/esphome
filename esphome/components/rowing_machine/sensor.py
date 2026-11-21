@@ -39,6 +39,7 @@ ICON_ROWING = "mdi:rowing"
 
 CONF_SPLIT = "split"
 CONF_FORCE = "force"
+CONF_HANDLE_POWER = "handle_power"
 CONF_WORK = "work"
 CONF_STROKES = "strokes"
 CONF_TOTAL_TIME = "total_time"
@@ -74,6 +75,15 @@ CONFIG_SCHEMA = cv.Schema(
             unit_of_measurement=UNIT_FORCE,
             accuracy_decimals=1,
             state_class=STATE_CLASS_MEASUREMENT,
+        ),
+        # Mean mechanical watts at the handle over the drive phase that just closed: the same
+        # force the `force` sensor reports, times the cord speed.
+        cv.Optional(CONF_HANDLE_POWER): sensor.sensor_schema(
+            unit_of_measurement=UNIT_WATT,
+            accuracy_decimals=1,
+            device_class=DEVICE_CLASS_POWER,
+            state_class=STATE_CLASS_MEASUREMENT,
+            icon=ICON_POWER,
         ),
         cv.Optional(CONF_DISTANCE): sensor.sensor_schema(
             unit_of_measurement=UNIT_METER,
@@ -141,6 +151,7 @@ async def to_code(config: ConfigType) -> None:
     await sensors(CONF_SPLIT, hub.set_split_sensor)
     await sensors(CONF_POWER, hub.set_power_sensor)
     await sensors(CONF_FORCE, hub.set_force_sensor)
+    await sensors(CONF_HANDLE_POWER, hub.set_handle_power_sensor)
     await sensors(CONF_DISTANCE, hub.set_distance_sensor)
     await sensors(CONF_WORK, hub.set_work_sensor)
     await sensors(CONF_STROKES, hub.set_strokes_sensor)
