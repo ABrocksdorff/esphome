@@ -363,6 +363,7 @@ class RowingProbe : public RowingMachine {
   float wheel_drum_radius() const { return this->drum_radius_; }
   float wheel_drag_scale() const { return this->drag_scale_; }
   float raw_speed() const { return this->speed_raw_; }
+  bool in_drive_phase() const { return this->is_drive_phase_; }
   bool running() const { return this->is_running_; }
 };
 
@@ -1075,6 +1076,197 @@ TEST(RowingForce, ThePulleyRigsHandleWattsAreItsForceTimesCordSpeed) {
     EXPECT_LE(watts.get_state(), fastest);
     EXPECT_GE(watts.get_state(), 0.4f * fastest);
   }
+}
+
+// --- the 2026-11-21 rig sessions: replay the whole recording, not just the
+// pulls -----------------
+//
+// Two recorded sessions from the pulley rig at the flashed constants: four
+// magnets, 2 ms filter, 30 s timeout, inertia 1.30 kg m^2, parasitic
+// torque 1.00 N m, drum radius 0.060 m. The 10.2 kg session holds three pulls
+// to 85-91 rpm and three free coasts. The 5.1 kg session opens with one 10.2 kg
+// pull whose release cleanliness is unknown, then a 347 s gap where the mass
+// was swapped, then three control pulls to 50-52 rpm from the same 1.00 m drop.
+//
+// The three columns are the recording's own `gap` (ms since the previous
+// accepted pulse), the raw rpm it published for that pulse (x10) and the
+// newtons it published (x10), copied verbatim from
+// specs/rowing-machine/fixtures/row-records.set5kg1m.jsonl and
+// row-records.set10kg.jsonl once the duplicated phase-boundary samples are
+// dropped: the same gap and rpm twice in a row is one pulse published twice.
+// Nothing here is fitted or corrected.
+//
+// The replay steps the millisecond clock by the recording's `gap` and hands the
+// component the pulse width that published rpm came from, 150 000 000 / rpm_x10
+// microseconds, so the force path sees the flywheel the machine saw. A gap over
+// the timeout is the machine's stop pass. After a stop the first pulse's width
+// is stale and its rpm is an artefact (0.0 and 0.1 here): those pulses are
+// replayed but left out of the newton comparison, because no width can
+// reproduce a figure that came out of a silence.
+//
+// The comparison reproduces the machine's newtons to the 0.1 N the recording
+// carries for most pulses, and to under 2 N for every pulse the machine gave a
+// figure for. Where it parts company is which pulses belong to a drive: the
+// machine booked the first three pulses of one 10.2 kg pull as a release, so
+// that pull's per-pull statistics differ between the recording and the replay
+// even though the pulse values agree. That is what this test is for - a
+// per-pull mean or median depends on the phase boundary as much as on the
+// force, and the two have to be quoted separately.
+static constexpr uint32_t RIG_5KG_GAP_MS[]{
+    1662, 438736, 185684, 386, 325, 287, 263, 247, 231, 225, 211, 207,  212,    234,  247,   261,  283,   283, 293, 312,
+    314,  328,    367,    383, 415, 436, 486, 536, 605, 683, 967, 1752, 347403, 1704, 460,   379,  339,   339, 323, 308,
+    295,  299,    309,    337, 359, 391, 407, 431, 470, 537, 596, 668,  832,    1691, 18223, 750,  453,   392, 345, 336,
+    327,  312,    294,    302, 302, 333, 356, 388, 398, 430, 461, 534,  585,    655,  792,   1397, 14219, 425, 374, 335,
+    319,  307,    297,    293, 289, 321, 343, 375, 389, 398, 445, 483,  540,    593,  683,   924,  1873,
+};
+static constexpr uint16_t RIG_5KG_RPM_X10[]{
+    107, 0,   1,   352, 444, 509, 562, 605, 639, 657, 700, 732, 713, 654, 611, 588, 541, 522, 519, 492,
+    476, 462, 417, 400, 369, 343, 320, 287, 254, 229, 174, 97,  0,   60,  296, 407, 414, 447, 465, 479,
+    502, 506, 503, 441, 428, 390, 373, 351, 326, 291, 260, 227, 194, 110, 11,  27,  282, 382, 410, 451,
+    462, 470, 502, 510, 498, 452, 436, 391, 382, 352, 333, 292, 266, 229, 201, 129, 10,  325, 397, 447,
+    476, 469, 502, 520, 518, 477, 443, 412, 388, 377, 346, 321, 282, 258, 229, 179, 100,
+};
+static constexpr int16_t RIG_5KG_NEWTON_X10[]{
+    0, 0, 0, 0, 0,   0,   873, 818, 777, 696, 752, 754, 614, 380, 0,   0,   0,   0,   0,   0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0,   0,   0,   0,   0,   0,   0,   649, 616, 429, 457, 448, 418, 378, 145, 0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 0,   0,   0,   0,   662, 645, 476, 441, 440, 438, 383, 0,   0,   0,   0,   0, 0, 0, 0, 0, 0,
+    0, 0, 0, 0, 681, 637, 473, 448, 435, 448, 242, 0,   0,   0,   0,   0,   0,   0,   0,   0, 0, 0,
+};
+static constexpr size_t RIG_5KG_COUNT = 97;
+
+static constexpr uint32_t RIG_10KG_GAP_MS[]{
+    1001,  545771, 3415, 277, 231, 222, 212, 207, 185, 173, 168, 212, 200,  207,  223,  236,   224,  247,
+    262,   255,    263,  299, 308, 308, 343, 346, 361, 398, 396, 462, 485,  565,  608,  714,   1084, 1799,
+    15974, 217,    281,  226, 224, 199, 203, 178, 173, 207, 212, 208, 224,  235,  236,  244,   267,  264,
+    273,   307,    316,  321, 354, 364, 383, 416, 431, 511, 539, 603, 724,  1026, 2075, 16855, 675,  217,
+    270,   227,    219,  205, 194, 176, 171, 211, 209, 208, 222, 235, 234,  247,  264,  261,   275,  307,
+    315,   322,    352,  360, 383, 412, 428, 503, 530, 597, 704, 943, 1662,
+};
+static constexpr uint16_t RIG_10KG_RPM_X10[]{
+    167, 86,  0,   613, 587, 657, 692, 725, 786, 864, 906, 749, 716, 743, 687, 639, 657, 626, 580, 585, 573,
+    517, 488, 493, 445, 430, 429, 381, 376, 341, 314, 274, 254, 215, 161, 97,  10,  97,  522, 693, 674, 726,
+    724, 840, 854, 778, 683, 737, 677, 639, 630, 637, 567, 563, 554, 511, 470, 470, 434, 412, 406, 356, 358,
+    302, 291, 245, 218, 162, 93,  9,   87,  612, 526, 678, 676, 740, 743, 854, 865, 757, 695, 740, 684, 638,
+    637, 630, 570, 570, 554, 510, 470, 469, 436, 418, 407, 359, 360, 307, 294, 248, 224, 173, 107,
+};
+static constexpr int16_t RIG_10KG_NEWTON_X10[]{
+    0,    0,   166, 0, 0, 0, 0, 704, 1004, 1134, 1235, 512, 0, 0, 0, 0, 0,   0,   0,    0,   0, 0, 0,   0,   0,    0,
+    0,    0,   0,   0, 0, 0, 0, 0,   0,    0,    0,    0,   0, 0, 0, 0, 961, 924, 1060, 617, 0, 0, 0,   0,   0,    0,
+    0,    0,   0,   0, 0, 0, 0, 0,   0,    0,    0,    0,   0, 0, 0, 0, 0,   0,   0,    0,   0, 0, 600, 746, 1016, 1027,
+    1109, 493, 0,   0, 0, 0, 0, 0,   0,    0,    0,    0,   0, 0, 0, 0, 0,   0,   0,    0,   0, 0, 0,   0,   0,
+};
+static constexpr size_t RIG_10KG_COUNT = 103;
+/// Replay one recorded session and report, per drive phase, what the
+/// component's own force path makes of it. Every figure names its own
+/// estimator, so a mean cannot be read as a median.
+size_t replay_rig_session(const char *name, const uint32_t *gap_ms, const uint16_t *rpm_x10, const int16_t *newton_x10,
+                          size_t count) {
+  RowingProbe rower(4, TEST_FILTER_US, 30000000, TEST_MAX_DECELERATION);
+  constexpr uint32_t timeout_ms = 30000000 / MICROSECONDS_PER_MILLISECOND;
+  uint32_t now_ms = 10000;
+  size_t compared = 0, exact = 0, artefacts = 0, pulls = 0;
+  std::array<float, 32> forces{};
+  size_t scored = 0, blind = 0, rising_scored = 0;
+  float sum = 0.0f, rising_sum = 0.0f, previous_rpm = 0.0f, peak_rpm = 0.0f, peak_newtons = 0.0f;
+  int32_t worst_any_tenth = 0, worst_answered_tenth = 0;
+
+  const auto close_pull = [&]() {
+    if (scored < 3) {
+      return;  // one or two samples is the stop pass's artefact, not a pull
+    }
+    std::sort(forces.begin(), forces.begin() + scored);
+    const float median = (scored % 2 == 0) ? (forces[scored / 2 - 1] + forces[scored / 2]) / 2.0f : forces[scored / 2];
+    std::printf("%s pull %zu: %2zu force samples, %2zu blind, mean %+.1f N, "
+                "median %+.1f N, "
+                "rising-only mean %+.1f N, peak %.1f rpm, peak %+.1f N\n",
+                name, pulls, scored, blind, sum / static_cast<float>(scored), median,
+                rising_sum / static_cast<float>(rising_scored), peak_rpm, peak_newtons);
+    pulls++;
+    scored = 0;
+    blind = 0;
+    rising_scored = 0;
+    sum = 0.0f;
+    rising_sum = 0.0f;
+    peak_rpm = 0.0f;
+    peak_newtons = 0.0f;
+  };
+
+  for (size_t i = 0; i < count; i++) {
+    // The phase this pulse's force will be computed in: the phase only flips
+    // after the force.
+    const bool driving = rower.in_drive_phase();
+    if (gap_ms[i] > timeout_ms) {
+      rower.run_loop(now_ms + timeout_ms + 1);  // the pass that declares the session stopped
+    }
+    now_ms += gap_ms[i];
+    const uint32_t width_us = (rpm_x10[i] >= 20) ? 150000000u / rpm_x10[i] : gap_ms[i] * MICROSECONDS_PER_MILLISECOND;
+    rower.feed_pulse(now_ms, width_us);
+    rower.run_loop(now_ms);
+    const float newtons = rower.newtons();
+    const float rpm = rower.measured_rpm();
+
+    if (rpm_x10[i] < 20) {
+      artefacts++;
+    } else {
+      const int32_t error = static_cast<int32_t>(lroundf(newtons * 10.0f)) - newton_x10[i];
+      compared++;
+      exact += (error == 0) ? 1 : 0;
+      if (std::abs(error) > std::abs(worst_any_tenth)) {
+        worst_any_tenth = error;
+      }
+      if (newton_x10[i] > 0 && std::abs(error) > std::abs(worst_answered_tenth)) {
+        worst_answered_tenth = error;
+      }
+      if (std::abs(error) > 5) {
+        std::printf("  %s pulse %zu: replay %+.1f N against the %+.1f N "
+                    "published, at %.1f rpm\n",
+                    name, i, newtons, static_cast<float>(newton_x10[i]) / 10.0f, rpm_x10[i] / 10.0f);
+      }
+    }
+
+    if (driving) {
+      peak_rpm = std::max(peak_rpm, rpm);
+      peak_newtons = std::max(peak_newtons, newtons);
+      if (newtons > 0.0f && scored < forces.size()) {
+        forces[scored++] = newtons;
+        sum += newtons;
+        if (rpm > previous_rpm) {
+          rising_sum += newtons;
+          rising_scored++;
+        }
+      } else {
+        blind++;
+      }
+    } else {
+      close_pull();
+    }
+    previous_rpm = rpm;
+  }
+  close_pull();
+  std::printf("%s: %zu pulses compared with the published newtons, %zu the "
+              "same to 0.1 N, worst %+.1f N on a "
+              "pulse the machine answered, worst %+.1f N anywhere, %zu "
+              "stale-width pulses skipped\n",
+              name, compared, exact, static_cast<float>(worst_answered_tenth) / 10.0f,
+              static_cast<float>(worst_any_tenth) / 10.0f, artefacts);
+  // The replay is the machine's own force path on the machine's own pulses, so
+  // a pulse the machine answered has to come back with the machine's figure:
+  // 0.1 N is the recording's own decimal, and 2 N of slack covers the
+  // millisecond edge clock against the microsecond one. Where the machine
+  // answered 0 N because its guard found no honest rate, the replay may or may
+  // not find one: printed, not pinned.
+  EXPECT_GE(exact * 4, compared) << name << ": the replay stopped reproducing the published force";
+  EXPECT_LE(std::abs(worst_answered_tenth), 20) << name << ": the replay drifts off an answered pulse";
+  return pulls;
+}
+
+TEST(RowingForce, TheRecordedRigSessionsReplayTheirOwnPublishedForces) {
+  // Seven pulls carry force: the 10.2 kg pull that opens the 5.1 kg session,
+  // three 5.1 kg control pulls after the 347 s swap, and three 10.2 kg pulls.
+  // The printed per-pull lines are what the parasitic load-dependence report
+  // reads its means, medians and blind counts off.
+  EXPECT_EQ(replay_rig_session("5kg", RIG_5KG_GAP_MS, RIG_5KG_RPM_X10, RIG_5KG_NEWTON_X10, RIG_5KG_COUNT), 4);
+  EXPECT_EQ(replay_rig_session("10kg", RIG_10KG_GAP_MS, RIG_10KG_RPM_X10, RIG_10KG_NEWTON_X10, RIG_10KG_COUNT), 3);
 }
 
 TEST(RowingForce, AWindowStillRefillingMeasuresNoNewtons) {
