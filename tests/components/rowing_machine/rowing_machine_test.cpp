@@ -503,7 +503,7 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
   // newtons stay positive rather than reading the short closing interval as a hard brake.
   rower.feed_pulse(2600, 107000);
   rower.run_loop(2600);
-  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"rpm":560.7,"gap":1600,"drive":1,"F":308.1})");
+  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"rpm":560.7,"gap":1600,"drive":1,"F":321.5})");
 
   // The release ends: first the marker that opens the new drive, then the first sample of that
   // drive, measured across the whole drive that preceded the marker. Its newtons are 0 because the
@@ -513,7 +513,7 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
   EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1600,"rpm":666.7,"gap":1600,"drive":1,"F":0.0})");
 }
 
-TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
+TEST(RowingPhase, ForceCurveStreamIsThrottledToFortyHertz) {
   RowingProbe rower;
   text_sensor::TextSensor curve;
   sensor::Sensor force;
@@ -525,37 +525,37 @@ TEST(RowingPhase, ForceCurveStreamIsThrottledToTenHertz) {
   rower.run_loop(1000);
   EXPECT_EQ(curve.get_state(), R"({"p":0,"ms":0,"rpm":600.0,"gap":1000,"drive":1,"F":0.0})");
 
-  // The first edge of the drive reports itself. The two that follow inside the 100 ms window
-  // would report {"p":2,"ms":50,..} and {"p":3,"ms":80,..} but never reach the text sensor.
+  // The first edge of the drive reports itself. The two that follow inside the 25 ms window
+  // would report {"p":2,"ms":30,..} and {"p":3,"ms":40,..} but never reach the text sensor.
   rower.feed_pulse(1020, 100000);
   rower.run_loop(1020);
   EXPECT_TRUE(curve.get_state().starts_with(R"({"p":1,"ms":20,"rpm":)"));
-  rower.feed_pulse(1050, 100000);
-  rower.run_loop(1050);
-  rower.feed_pulse(1080, 100000);
-  rower.run_loop(1080);
+  rower.feed_pulse(1030, 100000);
+  rower.run_loop(1030);
+  rower.feed_pulse(1040, 100000);
+  rower.run_loop(1040);
   EXPECT_TRUE(curve.get_state().starts_with(R"({"p":1,"ms":20,"rpm":)"));
 
   // Past the window the next mid-drive sample arrives, carrying the edges it replaced.
-  rower.feed_pulse(1200, 100000);
-  rower.run_loop(1200);
-  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":4,"ms":200,"rpm":)"));
+  rower.feed_pulse(1100, 100000);
+  rower.run_loop(1100);
+  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":4,"ms":100,"rpm":)"));
 
   // A sample just before the drive ends ...
-  rower.feed_pulse(1550, 100000);
-  rower.run_loop(1550);
-  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":5,"ms":550,"rpm":)"));
+  rower.feed_pulse(1580, 100000);
+  rower.run_loop(1580);
+  EXPECT_TRUE(curve.get_state().starts_with(R"({"p":5,"ms":580,"rpm":)"));
 
-  // ... and the sample that ends the drive 50 ms later, still inside the window. It closes a
+  // ... and the sample that ends the drive 20 ms later, still inside the window. It closes a
   // phase, so it is delivered unthrottled and reports the whole drive.
   rower.feed_pulse(1600, 107000);
   rower.run_loop(1600);
-  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"rpm":560.7,"gap":50,"drive":1,"F":215.4})");
+  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"rpm":560.7,"gap":20,"drive":1,"F":224.7})");
 
   // The entity reports the peak of the drive that just closed, not that closing sample. The pull
   // held the wheel at a steady 600 rpm, and inside a 600 ms drive no pulse is old enough for the
   // 700 ms force window, so the closing pulse is measured across the whole drive: -65.4 rpm/s, a
-  // brake of 215 N against the 364 N the coast alone costs at that speed.
+  // brake of 225 N against the 380 N the coast alone costs at that speed.
   const float steady = calc_handle_force(600.0f, 0.0f, DEFAULT_INERTIA, DEFAULT_DRUM_RADIUS, DEFAULT_PARASITIC_TORQUE,
                                          DEFAULT_DRAG_SCALE);
   EXPECT_NEAR(force.get_state(), steady, 0.01f);
@@ -1156,12 +1156,18 @@ static constexpr int16_t RIG_10KG_NEWTON_X10[]{
     1109, 493, 0,   0, 0, 0, 0, 0,   0,    0,    0,    0,   0, 0, 0, 0, 0,   0,   0,    0,   0, 0, 0,   0,   0,
 };
 static constexpr size_t RIG_10KG_COUNT = 103;
+// The drum radius the flashed build divided its torques by. Force is torque over this radius, so
+// these newtons only come back at it; replaying at the flashed default answers a different question.
+static constexpr float RECORDED_DRUM_RADIUS = 0.060f;
 /// Replay one recorded session and report, per drive phase, what the
 /// component's own force path makes of it. Every figure names its own
-/// estimator, so a mean cannot be read as a median.
+/// estimator, so a mean cannot be read as a median. `against_recording` says this
+/// replay runs at the recording's own radius, which is the only one whose newtons
+/// the machine published.
 size_t replay_rig_session(const char *name, const uint32_t *gap_ms, const uint16_t *rpm_x10, const int16_t *newton_x10,
-                          size_t count) {
+                          size_t count, float drum_radius, bool against_recording) {
   RowingProbe rower(4, TEST_FILTER_US, 30000000, TEST_MAX_DECELERATION);
+  rower.set_drum_radius(drum_radius);
   constexpr uint32_t timeout_ms = 30000000 / MICROSECONDS_PER_MILLISECOND;
   uint32_t now_ms = 10000;
   size_t compared = 0, exact = 0, artefacts = 0, pulls = 0;
@@ -1254,9 +1260,12 @@ size_t replay_rig_session(const char *name, const uint32_t *gap_ms, const uint16
   // 0.1 N is the recording's own decimal, and 2 N of slack covers the
   // millisecond edge clock against the microsecond one. Where the machine
   // answered 0 N because its guard found no honest rate, the replay may or may
-  // not find one: printed, not pinned.
-  EXPECT_GE(exact * 4, compared) << name << ": the replay stopped reproducing the published force";
-  EXPECT_LE(std::abs(worst_answered_tenth), 20) << name << ": the replay drifts off an answered pulse";
+  // not find one: printed, not pinned. Both pins are arithmetic fidelity at the
+  // recording's radius, not calibration, so the flashed-radius pass only prints.
+  if (against_recording) {
+    EXPECT_GE(exact * 4, compared) << name << ": the replay stopped reproducing the published force";
+    EXPECT_LE(std::abs(worst_answered_tenth), 20) << name << ": the replay drifts off an answered pulse";
+  }
   return pulls;
 }
 
@@ -1265,8 +1274,21 @@ TEST(RowingForce, TheRecordedRigSessionsReplayTheirOwnPublishedForces) {
   // three 5.1 kg control pulls after the 347 s swap, and three 10.2 kg pulls.
   // The printed per-pull lines are what the parasitic load-dependence report
   // reads its means, medians and blind counts off.
-  EXPECT_EQ(replay_rig_session("5kg", RIG_5KG_GAP_MS, RIG_5KG_RPM_X10, RIG_5KG_NEWTON_X10, RIG_5KG_COUNT), 4);
-  EXPECT_EQ(replay_rig_session("10kg", RIG_10KG_GAP_MS, RIG_10KG_RPM_X10, RIG_10KG_NEWTON_X10, RIG_10KG_COUNT), 3);
+  //
+  // Each session is replayed twice: at the radius that recorded it, which is the
+  // fidelity guard, and at the flashed default, whose printed medians are the
+  // calibration change's effect on the same seven pulls. Same pulses, same
+  // estimator, only the divisor moves.
+  EXPECT_EQ(replay_rig_session("5kg@0.060", RIG_5KG_GAP_MS, RIG_5KG_RPM_X10, RIG_5KG_NEWTON_X10, RIG_5KG_COUNT,
+                               RECORDED_DRUM_RADIUS, true),
+            4);
+  EXPECT_EQ(replay_rig_session("10kg@0.060", RIG_10KG_GAP_MS, RIG_10KG_RPM_X10, RIG_10KG_NEWTON_X10, RIG_10KG_COUNT,
+                               RECORDED_DRUM_RADIUS, true),
+            3);
+  replay_rig_session("5kg@0.0575", RIG_5KG_GAP_MS, RIG_5KG_RPM_X10, RIG_5KG_NEWTON_X10, RIG_5KG_COUNT,
+                     DEFAULT_DRUM_RADIUS, false);
+  replay_rig_session("10kg@0.0575", RIG_10KG_GAP_MS, RIG_10KG_RPM_X10, RIG_10KG_NEWTON_X10, RIG_10KG_COUNT,
+                     DEFAULT_DRUM_RADIUS, false);
 }
 
 TEST(RowingForce, AWindowStillRefillingMeasuresNoNewtons) {

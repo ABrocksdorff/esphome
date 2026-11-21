@@ -21,7 +21,7 @@ has not been confirmed on the real machine.
 | H6 | Tank: inner radius `R_t` (m) | 0,3m | Tape measure |
 | H7 | Tank: water depth `h` (m), water volume `V` (m³) | 0,055m | Know the fill line; `V = π R_t² h` if the tank is cylindrical |
 | H8 | Baffles or any flow restriction in the tank? | no | Look. A baffle changes the model a lot (see §6) |
-| H9 | Sprocket / drive radius `r_s` (m) — where the cord force becomes torque | 0.060 m: drum circumference 370 mm, cord 2.25 mm, so the cord centre-line rides at 60 mm. Spiral wound, but it traverses the drum width during a stroke, so the radius is constant within a stroke and only drops 2.25 mm per full layer across many strokes | measured |
+| H9 | Sprocket / drive radius `r_s` (m) — where the cord force becomes torque | 0.0575 m is the flashed default. The 370 mm circumference with a 2.25 mm cord put the cord centre-line at 60 mm, and every §11-§16 measurement below was made with that. Spiral wound, but it traverses the drum width during a stroke, so the radius is constant within a stroke and only drops 2.25 mm per full layer across many strokes | measured |
 | H10 | Gear ratio wheel : sprocket (`1` = same shaft) | 1 | Count teeth, or turns |
 | H11 | Magnets on the wheel `magnets` | ✅ schema, 1–64 | already configured |
 | H12 | Sensor: reed switch / Hall, and the pulse polarity (low = magnet past?) | ❓ the code counts a pulse on a **long-enough low** level after a valid high | check the datasheet |
@@ -396,7 +396,7 @@ with §5.
 | `SPEED_SMOOTHING_MS` / `POWER_SMOOTHING_MS` | 5000 | EMA time constants |
 | `RPM_FILTER_ALPHA` / `DRAG_FILTER_ALPHA` / `DURATION_FILTER_ALPHA` | 0.6 / 0.3 / 0.3 | per pulse / per stroke / per stroke |
 | `MIN_DRIVE_DURATION_MS` / `MIN_RELEASE_DURATION_MS` | 500 / 750 | phase minimums |
-| `CURVE_MIN_INTERVAL_MS` | 100 | throttle on the mid-drive stream only |
+| `CURVE_MIN_INTERVAL_MS` | 25 | throttle on the mid-drive stream only: every edge of a 16 magnet wheel up to 150 rpm |
 | schema ranges | speed 1–3, power 1–5, deceleration 0–1, magnets 1–64 | |
 
 ---
@@ -557,7 +557,7 @@ two to seven pulses of the stroke's own acceleration rather than one pulse's noi
 |---|---|---|---|---|
 | `I_p` | `inertia` | 1.30 kg m^2 | 0.1-5 | §16: the rig's figure, +/- 0.05; as a test the six pulls resolve +/- 0.1 (§14's scale gave 1.1) |
 | `tau_para` | `parasitic_torque` | 1.00 N m | 0-5 | §14, +/- 0.1; the breakaway pull of §13 said 0.88 |
-| `r_s` | `drum_radius` | 0.060 m | 0.01-0.2 | §1 H9 |
+| `r_s` | `drum_radius` | 0.0575 m | 0.01-0.2 | §1 H9 |
 | - | `drag_scale` | 1.0 | 0-3 | tuning knob over the whole table |
 
 Coast-down `D`, rpm per second, one entry every 25 rpm from 0 to 300 (`DRAG_TABLE_RPM_PER_S`,
@@ -609,7 +609,7 @@ pulse every 300-460 ms, so a 300 ms baseline had one pulse under it and the six 
 sample to sample against a pull that never changes. At 700 ms the baseline is two to three pulses, the
 scatter falls to 9-27 % and every pull's mean lands within 8 % of the mass (§16). The ring holds 16
 pulses and the widest span it can offer is 15 gaps, so it reaches 700 ms back down to a 46.7 ms
-period, about 321 rpm at four magnets; above that the reference is the oldest pulse in the ring.
+period, about 321 rpm at four magnets and 80 rpm at sixteen; above that the reference is the oldest pulse in the ring.
 
 The same recording forced one guard. A pulse's rpm is the mean over the interval that produced it, so
 subtracting a reference rpm is only honest across a span as wide as that interval: at the catch the

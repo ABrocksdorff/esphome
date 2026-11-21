@@ -58,7 +58,9 @@ static constexpr float MAX_PARASITIC_TORQUE = 5.0f;
 static constexpr float DEFAULT_PARASITIC_TORQUE = 1.00f;  // N m, return band plus cord path
 static constexpr float MIN_DRUM_RADIUS = 0.01f;
 static constexpr float MAX_DRUM_RADIUS = 0.2f;
-static constexpr float DEFAULT_DRUM_RADIUS = 0.060f;  // m, the groove the cord rides in
+// m, the groove the cord rides in. The same figure is repeated as DEFAULT_DRUM_RADIUS in
+// __init__.py, so both have to move together.
+static constexpr float DEFAULT_DRUM_RADIUS = 0.0575f;
 static constexpr float MIN_DRAG_SCALE = 0.0f;
 static constexpr float MAX_DRAG_SCALE = 3.0f;
 static constexpr float DEFAULT_DRAG_SCALE = 1.0f;
@@ -99,16 +101,17 @@ static constexpr uint32_t POWER_SMOOTHING_MS = 5000;
 // pulses, 11-31 %, with the six recorded pulls' means within 12 % of the known force (§15-§16).
 static constexpr uint32_t FORCE_RATE_WINDOW_US = 700000;
 // How many pulses the window holds. The widest span it can offer is FORCE_RATE_HISTORY - 1 gaps, so
-// 16 entries reach 700 ms back down to a 46.7 ms period, about 321 rpm at 4 magnets. Faster than
-// that falls back to the oldest stored pulse, which only shortens the span; its own interval is what
+// 16 entries reach 700 ms back down to a 46.7 ms period: about 321 rpm at 4 magnets, 80 rpm at 16.
+// Faster than that falls back to the oldest stored pulse, which only shortens the span; its own interval is what
 // decides whether the rate it carries is usable (see `windowed_rpm_rate_`).
 // ponytail: 16 samples is 192 bytes of RAM; raise it if a build spins a much faster disc
 static constexpr size_t FORCE_RATE_HISTORY = 16;
-// Caps the flywheel pulse stream at about 10 Hz; each sample is a blocking text_sensor send to
-// the native API. The phase boundary samples are deliberately not throttled: they carry the
-// stroke shape.
+// Caps the flywheel pulse stream; each sample is a blocking text_sensor send to the native API. The
+// phase boundary samples are deliberately not throttled: they carry the stroke shape. 25 ms passes
+// every edge of a 16 magnet wheel up to 150 rpm (60 / (16 magnets * 0.025 s)); above that the stream
+// thins again, worst case 40 sends a second of at most CURVE_JSON_MAX_LEN characters.
 // ponytail: fixed rate, a config knob only if someone needs a different one
-static constexpr uint32_t CURVE_MIN_INTERVAL_MS = 100;
+static constexpr uint32_t CURVE_MIN_INTERVAL_MS = 25;
 // Worst case for one stream sample is 91 characters, so the buffer needs 92 with the NUL: 40 of
 // braces, commas and key names; p, ms and gap at ten digits each (the uint32 extremes,
 // unsigned so no sign); rpm at seven, because the pulse filter floors a gap at 1 ms and

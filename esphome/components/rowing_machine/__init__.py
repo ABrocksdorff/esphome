@@ -43,7 +43,7 @@ DEFAULT_MAX_DECELERATION = 0.995
 # The inertia is the 5.1 kg pulley-rig figure, absolute to about +-0.05.
 DEFAULT_INERTIA = 1.30
 DEFAULT_PARASITIC_TORQUE = 1.00
-DEFAULT_DRUM_RADIUS = 0.060
+DEFAULT_DRUM_RADIUS = 0.0575
 DEFAULT_DRAG_SCALE = 1.0
 
 # Both periods are floored at a millisecond by the firmware, which times the flywheel edges

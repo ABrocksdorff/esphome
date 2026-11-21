@@ -506,7 +506,7 @@ rowing_machine:
       input: true
       pullup: true
 
-  magnets: 4
+  magnets: 16  # 16 magnets on the flywheel: one pulse every 1/16 of a turn
 
   #rowing start -> cycle stats
   on_press:
