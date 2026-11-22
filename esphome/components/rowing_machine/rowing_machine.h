@@ -492,12 +492,14 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   // Each entry is what the single latest-edge slot used to hold - both stamps of the edge plus the
   // interval the handler measured to it - so nothing is measured or counted a second time. Both
   // queue positions count accepted edges since boot, so the entry at position p is pulse p + 1.
-  // The queue is one wheel revolution deep, so losing edges needs a wheel over 3750 rpm; a pass
-  // blocked that long simply loses the oldest entries, and the ones that survive keep their own
-  // true intervals.
+  // The queue is two wheel revolutions deep (__init__.py sizes it at 2 * magnets), so losing edges
+  // needs a pass blocked for longer than a revolution; a pass blocked that long simply loses the
+  // oldest entries, and the ones that survive keep their own true intervals. One revolution of slack
+  // would leave nothing for a pass that is itself slow: the panel frame write and an MQTT flush land
+  // in the same pass as the drain.
   // Both clocks are kept because the handler stamps the microsecond one at the edge and the
   // millisecond one when it confirms the pulse: mixing them reads that difference as part of a gap.
-  // ponytail: 12 bytes per magnet; a 64 magnet wheel pays 768 bytes
+  // ponytail: 24 bytes per magnet; a 64 magnet wheel pays 1536 bytes
   struct EdgeSample {
     uint32_t edge_us;
     uint32_t edge_ms;

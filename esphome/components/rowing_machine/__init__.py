@@ -127,9 +127,11 @@ async def to_code(config: ConfigType) -> None:
         config[CONF_MAX_DECELERATION],
     )
     await cg.register_component(var, config)
-    # loop() drains this many flywheel edge stamps per pass, so the queue loop() reads is one
-    # wheel revolution deep. Keep it in step with the magnets the constructor is built with.
-    cg.add_define("ROWING_MACHINE_EDGE_RING_SIZE", config[CONF_MAGNETS])
+    # loop() drains this many flywheel edge stamps per pass. Two wheel revolutions deep, so a pass
+    # blocked for a whole revolution (a stalled MQTT flush plus a panel frame write) still finds its
+    # own edges waiting instead of losing the oldest. Keep it in step with the magnets the
+    # constructor is built with.
+    cg.add_define("ROWING_MACHINE_EDGE_RING_SIZE", 2 * config[CONF_MAGNETS])
     pin = await cg.gpio_pin_expression(config[CONF_PIN])
     cg.add(var.set_pin(pin))
     cg.add(var.set_high_freq_loop(config[CONF_HIGH_FREQ_LOOP]))
