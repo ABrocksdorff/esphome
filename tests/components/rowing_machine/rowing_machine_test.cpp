@@ -2175,7 +2175,7 @@ TEST(RowingPhase, ADriveUnderTheCordFloorEndsItsPhaseAndEarnsNothing) {
   // the close band inside it.
   RowingProbe rower(16);
   sensor::Sensor drive_length, stroke_rate, handle_power, drag;
-    rower.set_drive_length_sensor(&drive_length);
+  rower.set_drive_length_sensor(&drive_length);
   rower.set_stroke_rate_sensor(&stroke_rate);
   rower.set_handle_power_sensor(&handle_power);
   rower.set_drag_sensor(&drag);
