@@ -654,7 +654,9 @@ TEST(RowingPhase, AFreeCoastStreamsEveryPulseWithoutATransition) {
     rower.feed_pulse(now_ms, width_us);
     rower.run_loop(now_ms);
     // Every accepted pulse reports, and counts the whole coast since the phase it is in opened.
-    EXPECT_EQ(stream_value(curve.get_state(), R"("p":)"), std::to_string(rower.pulse_count()));
+    char reported[UINT32_MAX_STR_SIZE];
+    uint32_to_str(reported, rower.pulse_count());
+    EXPECT_EQ(stream_value(curve.get_state(), R"("p":)"), reported);
     EXPECT_EQ(stream_value(curve.get_state(), R"("drive":)"), "0");
   }
 

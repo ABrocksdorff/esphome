@@ -59,7 +59,7 @@ wifi:
   post_connect_roaming: false
   ssid: !secret tango_ssid
   password: !secret tango_password
-  
+
 mqtt:
   broker: mqtt.pinzel.lan
   discovery: false
@@ -256,7 +256,7 @@ sensor:
         id: drive_out
         accuracy_decimals: 0
         unit_of_measurement: ms
-    
+
     drive_length:
       name: "DriveLength"
       id: drive_length_out
@@ -297,7 +297,7 @@ sensor:
       name: "Ratio"
       id: ratio_out
       accuracy_decimals: 3
-        
+
 output:
   - platform: gpio
     id: output_led_blue
@@ -357,7 +357,7 @@ binary_sensor:
             id(my_rower).reset();
         - delay: 1s
         - output.turn_off: output_led_blue
-  
+
   - platform: rowing_machine
     release:
       name: release
@@ -391,7 +391,7 @@ text_sensor:
 
     target:
         name: Target
-          
+
 i2c:
   sda: D1
   scl: D2
