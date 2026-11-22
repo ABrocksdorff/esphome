@@ -258,7 +258,11 @@ void RowingMachine::handle_drive_phase_() {
     this->set_drive_phase_(false);
 #ifdef USE_SENSOR
     if (this->drive_length_out_ != nullptr) {
-      this->drive_length_out_->publish_state(static_cast<float>(drive_pulses));
+      // Metres of cord the drive paid out, not a pulse count: a pulse is 1/magnets of a turn, so one is
+      // worth the drum circumference over the magnet count. drum_radius_ is read live, so calibration moves it.
+      const float cord_m =
+          static_cast<float>(drive_pulses) * TWO_PI_RAD * this->drum_radius_ / static_cast<float>(this->magnets_);
+      this->drive_length_out_->publish_state(cord_m);
     }
 #endif
     this->publish_all_();

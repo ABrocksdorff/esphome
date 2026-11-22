@@ -20,7 +20,6 @@ from esphome.const import (
     UNIT_METER,
     UNIT_METER_PER_SECOND,
     UNIT_MILLISECOND,
-    UNIT_PULSES,
     UNIT_SECOND,
     UNIT_WATT,
     UNIT_WATT_HOURS,
@@ -134,9 +133,11 @@ CONFIG_SCHEMA = cv.Schema(
             device_class=DEVICE_CLASS_DURATION,
             state_class=STATE_CLASS_MEASUREMENT,
         ),
+        # Metres of cord the drive paid out, not pulses: pulses * 2*pi*drum_radius / magnets, about
+        # 2.3 cm per pulse on the default 16 magnet wheel and 0.0575 m drum.
         cv.Optional(CONF_DRIVE_LENGTH): sensor.sensor_schema(
-            unit_of_measurement=UNIT_PULSES,
-            accuracy_decimals=0,
+            unit_of_measurement=UNIT_METER,
+            accuracy_decimals=2,
             icon=ICON_COUNTER,
             state_class=STATE_CLASS_MEASUREMENT,
         ),

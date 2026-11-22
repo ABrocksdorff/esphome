@@ -66,6 +66,8 @@ static constexpr float MAX_DRAG_SCALE = 3.0f;
 static constexpr float DEFAULT_DRAG_SCALE = 1.0f;
 // rpm -> rad/s
 static constexpr float RPM_TO_RAD_PER_S = 0.10471976f;
+// rad in a whole turn; one turn of the drum pays out TWO_PI_RAD * drum_radius of cord
+static constexpr float TWO_PI_RAD = 6.2831853f;
 // Coast-down rate of the free flywheel in rpm per second, one entry every 25 rpm from 0 to 300.
 // 40-200 rpm is measured on the machine, the rest of the span is extrapolated (model.md §11-§12).
 static constexpr float DRAG_TABLE_STEP_RPM = 25.0f;

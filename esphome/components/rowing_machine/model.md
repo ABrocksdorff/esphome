@@ -82,7 +82,8 @@ The component splits each stroke using the rpm trend at each pulse:
   release has lasted more than `750 ms`;
 - a gap without pulses longer than `timeout` (default `✅` 5 s) ends the session;
 - stroke statistics: `drive_duration`, `release_duration`, `div_ratio = release/drive`,
-  `stroke_rate = 60000/(drive+release)` spm, `drive_length` in pulses.
+  `stroke_rate = 60000/(drive+release)` spm, `drive_length` in metres of cord paid out
+  (pulses × 2π r_s / magnets; one turn = 2π × 0.0575 m = 0.3613 m, so 0.0226 m per pulse at 16 magnets).
 
 `⬜` Typical drive length (ms), release length (ms), stroke rate (spm): ____ / ____ / ____
 `⬜` Typical pulses per stroke, and rpm at catch, at finish of drive, at the next catch:

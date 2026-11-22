@@ -259,7 +259,8 @@ sensor:
     drive_length:
       name: "DriveLength"
       id: drive_length_out
-      accuracy_decimals: 0
+      unit_of_measurement: "m"
+      accuracy_decimals: 2
 
     stroke_rate:
       name: "Schlagzahl"

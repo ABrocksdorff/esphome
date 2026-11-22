@@ -407,7 +407,9 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   EXPECT_FALSE(drive.get_state());
   EXPECT_TRUE(release.get_state());
   EXPECT_FLOAT_EQ(strokes.get_state(), 0.0f);
-  EXPECT_FLOAT_EQ(drive_length.get_state(), 1.0f);
+  // One accepted pulse of this one-magnet wheel is a whole turn, so the drive paid out one drum
+  // circumference: 2*pi*0.0575 m = 0.3613 m.
+  EXPECT_NEAR(drive_length.get_state(), 0.3613f, 1e-3f);
   EXPECT_FALSE(stroke_rate.has_state());
 
   rower.feed_pulse(9000, 90000);  // 666.7 rpm
@@ -421,7 +423,8 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   rower.feed_pulse(12200, 107000);  // 560.7 rpm
   rower.run_loop(12200);
   EXPECT_FLOAT_EQ(strokes.get_state(), 1.0f);
-  EXPECT_FLOAT_EQ(drive_length.get_state(), 2.0f);
+  // two turns of the same one-magnet wheel = 2 * 0.3613 m of cord
+  EXPECT_NEAR(drive_length.get_state(), 0.7226f, 1e-3f);
   EXPECT_NEAR(stroke_rate.get_state(), 60000.0f / 6400.0f, 0.01f);
   EXPECT_NEAR(div_ratio.get_state(), 1.0f, 0.01f);
 }
@@ -1430,7 +1433,8 @@ TEST(RowingPhase, ResetClearsTheSessionWithoutBreakingStrokeCounts) {
   rower.run_loop(3200);
   rower.feed_pulse(3400, 90100);  // 665.9 rpm: the fit has swung to -210 rpm/s
   rower.run_loop(3400);
-  EXPECT_FLOAT_EQ(drive_length.get_state(), 2.0f);
+  // the two braking pulses are two turns of the one-magnet wheel: 2 * 0.3613 m of cord
+  EXPECT_NEAR(drive_length.get_state(), 0.7226f, 1e-3f);
   EXPECT_EQ(rower.pulse_count(), 5u);
 }
 
@@ -1604,7 +1608,8 @@ TEST(RowingPhase, ResetWhileRunningKeepsTheSessionLive) {
   rower.feed_pulse(7000, 150000);  // 400 rpm
   rower.run_loop(7000);
   EXPECT_NEAR(rower.drive_length_ms(), 2800.0f, 1.0f);
-  EXPECT_FLOAT_EQ(drive_length.get_state(), 1.0f);
+  // one pulse = one turn of the one-magnet wheel = 0.3613 m of cord
+  EXPECT_NEAR(drive_length.get_state(), 0.3613f, 1e-3f);
   EXPECT_FLOAT_EQ(strokes.get_state(), 0.0f);
 }
 
@@ -2061,13 +2066,13 @@ TEST(RowingPhase, TheCycleBrokenFieldCaptureReplaysItsOwnStrokes) {
       }
     }
   }
-  std::printf("cyclebroken replay: %lu strokes, %.1f strokes/min, last drivelength %.0f pulses\n",
+  std::printf("cyclebroken replay: %lu strokes, %.1f strokes/min, last drivelength %.2f m of cord\n",
               static_cast<unsigned long>(rower.stroke_count()), stroke_rate.get_state(), drive_length.get_state());
   // The old machine flapped through 17 phase changes and 42 strokes/min on this very capture.
   //
   // This fixture has no edge clock: the widths stand in for the timing, and the edges the 25 ms
   // stream cap left out were re-inserted at a neighbouring width. So it answers how many strokes
-  // there were and how fast they ran, not when each one started. Only the two figures below are
+  // there were and how fast they ran, not when each one started. Only the figures below are
   // pinned; the drive table above is read against the recording as a diagnostic, not as a gate.
   //
   // The seven real pulls sit 3.52 s apart on average = 17.0 strokes/min, and the replay prints six
@@ -2082,6 +2087,9 @@ TEST(RowingPhase, TheCycleBrokenFieldCaptureReplaysItsOwnStrokes) {
   EXPECT_LE(rower.stroke_count(), 8u);
   EXPECT_GT(stroke_rate.get_state(), 14.0f);
   EXPECT_LT(stroke_rate.get_state(), 26.0f);
+  // The last drive published 134 pulses, and this wheel has 16 magnets: 134 * 2*pi*0.0575/16 m of
+  // cord. Divide by the magnet count wrongly and this reads 48.4 m.
+  EXPECT_NEAR(drive_length.get_state(), 3.03f, 0.01f);
 }
 
 namespace {
