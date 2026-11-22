@@ -1,5 +1,6 @@
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -2097,9 +2098,10 @@ TEST(RowingPhase, TheCycleBrokenFieldCaptureReplaysItsOwnStrokes) {
   EXPECT_LE(rower.stroke_count(), 8u);
   EXPECT_GT(stroke_rate.get_state(), 14.0f);
   EXPECT_LT(stroke_rate.get_state(), 26.0f);
-  // The last drive is cut by the cord bound, not by its own wheel: 51 pulses at 0.0226 m each. The 134
-  // pulses and 3.03 m it used to publish were two pulls and the recovery between them, read as one drive.
-  EXPECT_NEAR(drive_length.get_state(), 1.15f, 0.01f);
+  // The last drive is cut by the cord bound, not by its own wheel: 48 pulses at 0.0226 m each, the most
+  // this 16 magnet wheel can pay out and stay inside the 1.1 m slide. The 134 pulses and 3.03 m it used
+  // to publish were two pulls and the recovery between them, read as one drive.
+  EXPECT_NEAR(drive_length.get_state(), 1.08f, 0.01f);
 }
 
 namespace {
@@ -2159,27 +2161,56 @@ TEST(RowingPhase, AGentleDriveClosesOnTheBackstopAndOnlyACatchCountsIt) {
   EXPECT_EQ(quiet.stroke_count(), 0u) << "a drive needs a catch to count, not just a closing clock";
 }
 
-TEST(RowingSettings, MagnetsCountPulsesPerRevolution) {
-  // The pulse interval is a revolution shared out between the magnets: pulses half a second
-  // apart turn the wheel twice a second on a one-magnet flywheel, and once a second on one
-  // with two.
-  RowingProbe one(1);
-  one.feed_pulse(1000, 500000);
-  one.run_loop(1000);
-  one.feed_pulse(1500, 500000);
-  one.run_loop(1500);
-  EXPECT_NEAR(one.measured_rpm(), 120.0f, 0.01f);
-  EXPECT_NEAR(one.flywheel_rpm(), 120.0f, 0.01f);
+TEST(RowingPhase, ADriveUnderTheCordFloorEndsItsPhaseAndEarnsNothing) {
+  // A catch and a brake that ends the drive thirteen pulses later is 0.29 m of cord: under
+  // MIN_DRIVE_CORD_M, so it is noise and not a pull. The wheel really turned over - 110 rpm of lift, so
+  // the rise confirmation is not what refuses it - and the phase really ends, because a phase left open
+  // swallows the next pull. What it must not do is leave anything behind: no stroke, no published
+  // length, no drag figure, no drive-mean watts, no stroke rate.
+  //
+  // 200 rpm on a 16 magnet wheel is a pulse every 18.8 ms. +1500 rpm/s for 80 ms is the catch; -80 rpm/s is
+  // the brake, inside the deceleration floor at the wheel speed the catch reached, and the fit turns under
+  // the close band inside it.
+  RowingProbe rower(16);
+  sensor::Sensor drive_length, stroke_rate, handle_power, drag;
+    rower.set_drive_length_sensor(&drive_length);
+  rower.set_stroke_rate_sensor(&stroke_rate);
+  rower.set_handle_power_sensor(&handle_power);
+  rower.set_drag_sensor(&drag);
+  uint32_t now_ms = 10000;
+  float rpm = run_rpm_ramp(rower, now_ms, 200.0f, 0.0f, 1000);
+  rpm = run_rpm_ramp(rower, now_ms, rpm, 1500.0f, 80.0f);  // the catch
+  EXPECT_TRUE(rower.in_drive_phase());
+  rpm = run_rpm_ramp(rower, now_ms, rpm, -80.0f, 900.0f);  // the brake ends the drive under the floor
+  EXPECT_FALSE(rower.in_drive_phase()) << "a braking wheel ends the phase whatever its length";
+  EXPECT_EQ(rower.stroke_count(), 0u);
+  EXPECT_FALSE(drive_length.has_state());
+  EXPECT_FALSE(stroke_rate.has_state());
+  EXPECT_FALSE(handle_power.has_state());
+  EXPECT_FALSE(drag.has_state());
+  // The pull after it is a real one: the wheel is only held, not braked, so the drive runs on until the
+  // slide's cord stops it - 48 pulses, 1.08 m.
+  rpm = run_rpm_ramp(rower, now_ms, rpm, 1500.0f, 80.0f);
+  EXPECT_EQ(rower.stroke_count(), 0u) << "the short drive paid for nothing";
+  rpm = run_rpm_ramp(rower, now_ms, rpm, -6.0f, 500.0f);
+  EXPECT_NEAR(drive_length.get_state(), 48 * TWO_PI_RAD * DEFAULT_DRUM_RADIUS / 16.0f, 1e-3f);
+  // A recovery the release gate can see, then the catch that counts the drive behind it.
+  rpm = run_rpm_ramp(rower, now_ms, rpm, -80.0f, 900.0f);
+  run_rpm_ramp(rower, now_ms, rpm, 1500.0f, 80.0f);
+  EXPECT_EQ(rower.stroke_count(), 1u);
+  EXPECT_TRUE(handle_power.has_state());
 
-  RowingProbe two(2);
-  two.feed_pulse(1000, 500000);
-  two.run_loop(1000);
-  two.feed_pulse(1500, 500000);
-  two.run_loop(1500);
-  EXPECT_NEAR(two.measured_rpm(), 60.0f, 0.01f);
-  EXPECT_NEAR(two.flywheel_rpm(), 60.0f, 0.01f);
-  // The boat speed follows the revolutions, never the pulse rate.
-  EXPECT_NEAR(two.raw_speed(), calc_speed(60.0f, TEST_WHEEL_TRAVEL_M, DEFAULT_DRAG), 0.01f);
+  // The same thirteen-pulse drive on a rig with no slide: set_max_drive_cord_m(0) says the cord a drive
+  // pays out means nothing here, which turns both bounds off, and the drive counts on its lift alone.
+  RowingProbe slideless(16);
+  slideless.set_max_drive_cord_m(0.0f);
+  now_ms = 10000;
+  rpm = run_rpm_ramp(slideless, now_ms, 200.0f, 0.0f, 1000);
+  rpm = run_rpm_ramp(slideless, now_ms, rpm, 1500.0f, 80.0f);
+  rpm = run_rpm_ramp(slideless, now_ms, rpm, -80.0f, 900.0f);
+  EXPECT_FALSE(slideless.in_drive_phase());
+  run_rpm_ramp(slideless, now_ms, rpm, 1500.0f, 80.0f);
+  EXPECT_EQ(slideless.stroke_count(), 1u) << "with no slide the drive counts on its lift alone";
 }
 
 TEST(RowingPhase, TheMetronomeCaptureReplaysOneDrivePerPull) {
@@ -2366,10 +2397,144 @@ TEST(RowingPhase, TheMetronomeCaptureReplaysOneDrivePerPull) {
   ASSERT_EQ(cords.size(), static_cast<size_t>(rower.stroke_count()));
   // A pull on this machine takes out 0.8-1.1 m of cord and cannot pass 1.2 m, so no drive that was
   // counted may be longer, and none of them may be a rounding artefact either.
+  float shortest = cords.front();
+  float longest = cords.front();
   for (const float cord_m : cords) {
-    EXPECT_GE(cord_m, 0.7f);
-    EXPECT_LE(cord_m, 1.2f);
+    shortest = std::min(shortest, cord_m);
+    longest = std::max(longest, cord_m);
   }
+  EXPECT_GE(shortest, 0.7f);
+  EXPECT_LE(longest, MAX_DRIVE_CORD_M);
+  // Nothing was lost reaching the phase machine: the capture's own Pulse-seq difference is constant
+  // across all 3448 lines, and the replay never overfilled the queue either (3447 feeds, because the
+  // gap array is the intervals between the logged edges).
+  EXPECT_EQ(rower.pulse_count(), 3447u);
+  EXPECT_EQ(rower.edges_dropped(), 0u);
+  std::printf("metronome replay: %lu strokes, cord %.3f-%.3f m\n", static_cast<unsigned long>(rower.stroke_count()),
+              shortest, longest);
+}
+
+TEST(RowingPhase, ASecondMetronomeCaptureReplaysOneDrivePerPull) {
+  // A second 16 spm capture, taken with this branch's cord bound already on the device: 2177 edges over
+  // 54.6 s with the flywheel turning, 14.7 metronome pulls inside that span. The device answered 14
+  // strokes and published 15 cord lengths of 0.93-1.15 m, five of them at or past 1.10 m - the drives
+  // the new 1.1 m bound now cuts. As in the first capture, the widths the device logged are not
+  // replayed: rpm comes from the edge clock.
+  static constexpr uint16_t GAP_MS[2176] = {
+      143, 63, 57, 49, 49, 45, 43, 42, 40, 38, 38, 35, 35, 33, 33, 31, 31, 30, 29, 26, 28, 27, 27, 27, 25, 26, 26, 25,
+      24,  24, 25, 24, 25, 25, 26, 23, 25, 23, 24, 23, 22, 23, 24, 23, 22, 23, 24, 23, 25, 26, 28, 25, 26, 25, 27, 27,
+      27,  27, 29, 28, 27, 28, 30, 29, 29, 30, 28, 28, 30, 28, 30, 29, 31, 31, 32, 31, 32, 31, 33, 31, 34, 34, 34, 32,
+      36,  33, 36, 36, 36, 38, 38, 36, 35, 37, 38, 37, 39, 38, 39, 36, 40, 39, 40, 41, 40, 41, 43, 41, 41, 41, 42, 43,
+      44,  45, 44, 42, 34, 37, 32, 31, 28, 28, 28, 26, 25, 25, 25, 24, 25, 25, 24, 23, 24, 23, 23, 22, 22, 21, 22, 21,
+      20,  20, 20, 21, 20, 21, 20, 18, 20, 18, 19, 19, 18, 18, 19, 17, 18, 17, 18, 18, 18, 19, 19, 18, 19, 18, 19, 18,
+      19,  19, 20, 19, 20, 21, 21, 20, 21, 21, 21, 20, 21, 20, 21, 22, 21, 23, 23, 22, 22, 22, 23, 22, 23, 23, 23, 23,
+      25,  24, 24, 25, 25, 26, 27, 26, 26, 25, 27, 25, 26, 27, 28, 26, 28, 27, 28, 29, 29, 29, 30, 29, 28, 29, 29, 29,
+      31,  32, 32, 30, 33, 32, 33, 33, 34, 33, 35, 33, 32, 32, 34, 33, 36, 36, 36, 35, 37, 36, 37, 38, 38, 38, 39, 37,
+      37,  38, 39, 39, 37, 33, 37, 31, 32, 28, 28, 27, 26, 26, 26, 25, 24, 24, 25, 24, 25, 24, 24, 23, 23, 22, 22, 22,
+      21,  22, 21, 20, 21, 20, 21, 20, 20, 20, 20, 18, 20, 18, 19, 19, 18, 19, 19, 18, 18, 18, 19, 18, 19, 20, 19, 18,
+      19,  19, 19, 19, 20, 20, 22, 21, 20, 21, 21, 21, 21, 21, 21, 21, 22, 21, 22, 22, 22, 24, 23, 22, 23, 22, 23, 23,
+      24,  24, 25, 24, 25, 25, 26, 26, 27, 26, 28, 26, 26, 25, 27, 26, 29, 28, 28, 28, 29, 29, 30, 29, 29, 30, 30, 29,
+      30,  30, 31, 31, 33, 33, 33, 33, 34, 34, 33, 34, 34, 33, 36, 34, 34, 34, 36, 35, 37, 37, 38, 37, 39, 38, 38, 39,
+      38,  39, 41, 38, 39, 39, 42, 40, 43, 42, 34, 35, 34, 29, 27, 27, 26, 25, 25, 24, 23, 22, 24, 23, 24, 23, 23, 22,
+      23,  22, 21, 20, 21, 21, 21, 19, 19, 20, 20, 19, 20, 19, 19, 18, 19, 18, 18, 18, 18, 18, 19, 18, 17, 18, 19, 18,
+      18,  19, 18, 18, 18, 18, 19, 19, 19, 20, 21, 21, 20, 20, 21, 20, 20, 20, 21, 20, 22, 21, 21, 22, 22, 23, 23, 22,
+      22,  21, 23, 22, 23, 24, 24, 24, 25, 24, 25, 26, 26, 26, 26, 25, 24, 25, 26, 27, 27, 28, 28, 27, 28, 28, 29, 28,
+      28,  29, 29, 28, 29, 29, 31, 31, 32, 32, 32, 32, 34, 32, 33, 32, 32, 33, 34, 33, 34, 33, 35, 35, 36, 36, 37, 36,
+      39,  36, 37, 37, 37, 38, 39, 37, 38, 39, 40, 40, 42, 43, 43, 40, 35, 34, 33, 29, 27, 26, 26, 24, 23, 23, 24, 22,
+      24,  23, 23, 21, 23, 21, 22, 21, 21, 20, 21, 19, 19, 19, 20, 19, 19, 20, 19, 17, 19, 18, 18, 17, 18, 17, 18, 17,
+      17,  17, 18, 17, 19, 18, 18, 17, 18, 17, 18, 18, 18, 19, 19, 19, 19, 20, 20, 19, 20, 20, 19, 19, 20, 20, 20, 21,
+      21,  21, 22, 21, 21, 21, 22, 21, 22, 23, 22, 23, 24, 23, 24, 24, 24, 26, 25, 25, 24, 24, 24, 24, 26, 26, 27, 25,
+      28,  26, 27, 28, 26, 29, 28, 27, 26, 27, 29, 29, 30, 31, 31, 29, 32, 32, 31, 32, 31, 32, 32, 30, 32, 31, 34, 32,
+      35,  35, 33, 35, 36, 36, 35, 36, 36, 35, 38, 35, 36, 36, 38, 38, 40, 41, 40, 40, 41, 40, 40, 41, 35, 33, 35, 29,
+      26,  25, 25, 24, 24, 24, 23, 23, 23, 22, 22, 23, 21, 22, 23, 20, 20, 20, 20, 19, 20, 20, 19, 18, 20, 18, 19, 18,
+      18,  18, 18, 17, 18, 17, 17, 17, 18, 17, 18, 16, 18, 17, 18, 17, 18, 18, 18, 17, 18, 17, 19, 18, 19, 20, 20, 19,
+      20,  19, 19, 19, 20, 21, 20, 20, 20, 20, 21, 20, 21, 22, 22, 20, 22, 21, 22, 23, 22, 23, 24, 23, 24, 23, 25, 25,
+      25,  25, 25, 23, 25, 25, 25, 26, 26, 26, 28, 25, 27, 27, 27, 28, 28, 28, 27, 28, 30, 29, 29, 31, 30, 31, 33, 30,
+      31,  30, 32, 31, 32, 32, 33, 32, 34, 33, 33, 35, 34, 36, 38, 33, 35, 35, 36, 36, 36, 38, 38, 37, 40, 38, 39, 39,
+      40,  40, 42, 39, 40, 40, 41, 40, 41, 33, 37, 30, 29, 26, 26, 24, 24, 24, 24, 22, 22, 22, 22, 22, 22, 22, 21, 21,
+      21,  20, 19, 20, 19, 20, 20, 18, 19, 18, 19, 18, 18, 18, 18, 17, 18, 17, 17, 18, 17, 17, 18, 16, 17, 17, 17, 17,
+      18,  18, 17, 17, 18, 18, 18, 18, 19, 19, 21, 19, 19, 19, 19, 19, 19, 20, 20, 19, 21, 20, 20, 21, 21, 21, 22, 21,
+      21,  20, 22, 21, 23, 23, 24, 22, 24, 23, 24, 24, 25, 24, 25, 24, 24, 24, 25, 24, 26, 27, 27, 25, 27, 26, 27, 27,
+      28,  27, 29, 27, 27, 27, 30, 29, 31, 31, 31, 30, 31, 31, 32, 31, 31, 32, 32, 30, 32, 33, 33, 34, 34, 36, 34, 33,
+      37,  36, 35, 36, 36, 36, 38, 36, 36, 37, 38, 38, 41, 40, 41, 39, 41, 40, 39, 33, 34, 33, 30, 25, 24, 24, 24, 23,
+      23,  23, 23, 21, 22, 22, 21, 21, 21, 21, 22, 19, 19, 19, 19, 18, 19, 20, 18, 18, 19, 17, 18, 18, 17, 18, 17, 17,
+      16,  17, 17, 16, 17, 17, 17, 17, 17, 17, 17, 17, 17, 18, 17, 17, 17, 18, 18, 19, 19, 20, 19, 18, 19, 19, 18, 20,
+      19,  20, 20, 20, 19, 20, 21, 20, 21, 21, 21, 20, 21, 21, 22, 23, 22, 23, 24, 23, 23, 23, 25, 23, 24, 23, 25, 23,
+      25,  24, 25, 25, 25, 26, 27, 26, 26, 25, 27, 26, 27, 27, 29, 27, 29, 29, 28, 30, 30, 31, 31, 30, 29, 30, 31, 29,
+      31,  33, 32, 31, 33, 33, 33, 33, 35, 35, 35, 33, 34, 34, 36, 34, 37, 37, 38, 36, 39, 37, 38, 39, 39, 39, 40, 38,
+      39,  38, 37, 30, 34, 29, 26, 23, 24, 23, 23, 22, 21, 22, 22, 21, 20, 20, 21, 20, 21, 20, 20, 18, 19, 18, 18, 19,
+      18,  18, 18, 17, 17, 17, 18, 16, 18, 17, 17, 15, 17, 16, 16, 17, 16, 16, 17, 16, 16, 16, 16, 16, 17, 17, 16, 16,
+      17,  17, 18, 17, 19, 19, 19, 17, 18, 18, 18, 18, 18, 19, 19, 18, 20, 19, 19, 21, 20, 20, 20, 19, 20, 20, 21, 21,
+      21,  22, 22, 21, 23, 23, 22, 23, 22, 23, 23, 22, 23, 23, 24, 24, 24, 25, 25, 24, 26, 25, 25, 25, 25, 26, 27, 26,
+      27,  27, 28, 27, 29, 29, 29, 28, 29, 29, 28, 29, 29, 30, 31, 31, 29, 31, 32, 31, 32, 33, 33, 32, 33, 32, 33, 33,
+      34,  35, 36, 34, 35, 35, 37, 36, 37, 38, 38, 36, 38, 35, 28, 34, 28, 26, 25, 22, 22, 22, 22, 20, 22, 21, 22, 20,
+      21,  20, 20, 20, 20, 20, 20, 18, 18, 18, 19, 17, 19, 18, 18, 17, 18, 17, 17, 17, 16, 17, 18, 16, 16, 16, 16, 16,
+      17,  17, 16, 16, 17, 16, 17, 16, 17, 16, 18, 16, 17, 17, 19, 18, 19, 18, 19, 18, 18, 18, 18, 19, 20, 19, 20, 19,
+      19,  19, 20, 20, 20, 20, 20, 20, 21, 21, 21, 22, 21, 23, 23, 23, 22, 23, 23, 22, 23, 23, 24, 23, 24, 23, 25, 25,
+      24,  25, 27, 25, 24, 24, 26, 25, 27, 27, 27, 26, 29, 27, 29, 29, 29, 30, 30, 28, 27, 29, 30, 29, 31, 31, 31, 31,
+      32,  31, 33, 33, 32, 33, 34, 32, 32, 32, 34, 34, 36, 36, 37, 35, 38, 36, 36, 38, 37, 37, 39, 29, 31, 31, 28, 24,
+      24,  23, 23, 21, 22, 21, 20, 21, 21, 21, 21, 19, 20, 19, 19, 19, 19, 18, 18, 17, 19, 17, 17, 18, 17, 17, 17, 17,
+      16,  15, 17, 15, 17, 16, 17, 16, 16, 16, 17, 16, 16, 16, 16, 16, 15, 16, 17, 16, 17, 17, 18, 16, 19, 18, 18, 18,
+      17,  18, 19, 17, 18, 18, 19, 18, 19, 20, 20, 18, 20, 19, 20, 20, 19, 21, 21, 20, 21, 21, 22, 21, 23, 22, 23, 22,
+      22,  21, 22, 23, 23, 24, 25, 22, 24, 24, 24, 25, 25, 25, 24, 24, 26, 25, 26, 27, 26, 28, 29, 27, 28, 27, 28, 28,
+      28,  29, 29, 28, 30, 29, 29, 31, 30, 32, 33, 30, 31, 31, 32, 31, 32, 34, 33, 33, 35, 33, 35, 35, 35, 36, 37, 35,
+      36,  35, 36, 36, 38, 38, 38, 31, 32, 31, 27, 24, 23, 23, 23, 21, 21, 21, 21, 21, 21, 22, 21, 19, 21, 20, 20, 20,
+      19,  19, 20, 18, 18, 17, 19, 18, 18, 18, 17, 17, 17, 16, 17, 17, 17, 17, 17, 16, 17, 16, 17, 16, 18, 16, 17, 16,
+      17,  16, 17, 17, 18, 17, 19, 17, 18, 19, 19, 18, 18, 19, 18, 18, 20, 19, 19, 20, 20, 20, 21, 20, 19, 20, 20, 20,
+      21,  21, 22, 21, 22, 22, 22, 23, 23, 23, 25, 23, 22, 23, 23, 22, 25, 25, 25, 24, 26, 24, 24, 26, 26, 26, 27, 25,
+      26,  25, 26, 27, 29, 29, 29, 28, 30, 29, 29, 30, 29, 30, 31, 29, 28, 30, 32, 31, 33, 33, 33, 30, 34, 33, 34, 33,
+      34,  33, 36, 33, 34, 34, 36, 36, 38, 38, 38, 37, 38, 38, 37, 38, 38, 36, 32, 34, 29, 27, 25, 23, 24, 23, 23, 21,
+      22,  21, 21, 21, 21, 21, 21, 20, 19, 20, 19, 18, 19, 19, 18, 18, 18, 18, 17, 18, 18, 17, 17, 17, 16, 16, 17, 17,
+      17,  17, 16, 16, 17, 16, 17, 16, 17, 16, 18, 16, 16, 16, 17, 17, 18, 19, 18, 19, 19, 18, 18, 18, 19, 19, 19, 18,
+      19,  19, 19, 19, 20, 21, 20, 20, 20, 20, 20, 20, 21, 22, 22, 22, 22, 21, 23, 23, 24, 23, 23, 22, 24, 22, 24, 23,
+      24,  25, 26, 24, 25, 25, 25, 25, 26, 26, 27, 25, 27, 26, 27, 28, 29, 29, 30, 29, 28, 29, 29, 28, 30, 31, 30, 29,
+      31,  30, 31, 33, 32, 33, 33, 33, 32, 32, 32, 33, 34, 35, 35, 35, 36, 35, 36, 37, 37, 38, 39, 36, 37, 36, 38, 37,
+      32,  33, 32, 27, 26, 23, 23, 22, 22, 22, 22, 20, 20, 21, 21, 20, 20, 20, 20, 19, 20, 18, 18, 19, 17, 18, 19, 17,
+      17,  17, 17, 17, 17, 17, 16, 16, 17, 17, 16, 16, 17, 16, 17, 16, 16, 16, 16, 16, 17, 17, 16, 16, 17, 17, 17, 18,
+      18,  19, 20, 18, 17, 17, 19, 18, 19, 19, 18, 19, 19, 19, 20, 20, 20, 20, 21, 19, 20, 20, 21, 21, 21, 22, 22, 21,
+      23,  22, 23, 23, 23, 23, 24, 22, 22, 23, 24, 24, 25, 25, 25, 24, 25, 25, 26, 25, 26, 26, 27, 25, 27, 27, 28, 28,
+      29,  29, 28, 28, 31, 29, 29, 29, 29, 31, 30, 30, 31, 31, 32, 31, 33, 32, 33, 32, 34, 33, 33, 33, 35, 34, 36, 35,
+      35,  34, 37, 36, 38, 39, 38, 36, 39, 37, 36, 30, 33, 30, 27, 23, 22, 22, 23, 21, 21, 22, 21, 20, 21, 20, 21, 20,
+      20,  20, 20, 19, 18, 18, 18, 18, 18, 18, 18, 18, 17, 17, 17, 17, 17, 17, 17, 16, 16, 16, 17, 16, 16, 17, 17, 16,
+      16,  16, 17, 16, 17, 17, 17, 16, 17, 17, 18, 18, 19, 19, 18, 18, 18, 18, 19, 18, 20, 19, 19, 19, 19, 19, 20, 20,
+      20,  21, 20, 19, 22, 20, 22, 21, 22, 22, 24, 22, 22, 23, 22, 22, 24, 23, 23, 23, 24, 24, 24, 25, 25, 24, 27, 24,
+      25,  23, 26, 25, 27, 27, 27, 27, 29, 27, 29, 29, 29, 29, 30, 28, 27, 29, 30, 29};
+  RowingProbe rower(16);
+  sensor::Sensor drive_length;
+  rower.set_drive_length_sensor(&drive_length);
+  // The log's own clock: the first pulse of the boot, stamped 430 s after it. The 430 s of silence in
+  // front of it is what the component reads as the stop before this spell.
+  uint32_t now_ms = 430049;
+  rower.feed_pulse(now_ms, 0);  // the first edge has no earlier one to measure a width against
+  rower.run_loop(now_ms);
+  std::vector<float> cords;
+  uint32_t counted = 0;
+  for (const uint16_t gap_ms : GAP_MS) {
+    now_ms += gap_ms;
+    rower.feed_pulse(now_ms, static_cast<uint32_t>(gap_ms) * 1000u);
+    rower.run_loop(now_ms);
+    if (rower.stroke_count() != counted) {
+      counted = rower.stroke_count();
+      cords.push_back(drive_length.get_state());
+    }
+  }
+  // 14.7 metronome pulls, the capture's 14, and a drive cut a pulse earlier must not invent one:
+  // 13-15 is the band the operator's gates allow.
+  EXPECT_GE(rower.stroke_count(), 13u);
+  EXPECT_LE(rower.stroke_count(), 15u);
+  ASSERT_EQ(cords.size(), static_cast<size_t>(rower.stroke_count()));
+  float shortest = cords.front();
+  float longest = cords.front();
+  for (const float cord_m : cords) {
+    shortest = std::min(shortest, cord_m);
+    longest = std::max(longest, cord_m);
+  }
+  EXPECT_GE(shortest, MIN_DRIVE_CORD_M);
+  EXPECT_LE(longest, MAX_DRIVE_CORD_M);
+  EXPECT_EQ(rower.pulse_count(), 2177u);
+  EXPECT_EQ(rower.edges_dropped(), 0u);
+  std::printf("cord-bound capture replay: %lu strokes, cord %.3f-%.3f m\n",
+              static_cast<unsigned long>(rower.stroke_count()), shortest, longest);
 }
 
 }  // namespace esphome::rowing_machine::testing

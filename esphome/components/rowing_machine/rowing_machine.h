@@ -112,11 +112,17 @@ static constexpr uint32_t MAX_DRIVE_DURATION_MS = 2000;
 // The cord a pull can take out, which the wheel cannot see. The handle stops at the end of its pull and
 // the flywheel goes on turning on its own inertia, so a drive that has paid out this much cord is over
 // whatever the trend says. The machine's pulls run 0.8-1.1 m from catch to finish and cannot pass 1.2 m,
-// and this sits under that bound with a little way to spare: 1.15 m is a little over three turns of the
-// 0.0575 m drum. It is a bound and never a floor, so a short pull stays short. Without it the drive runs
-// on into the recovery - on the 16 magnet 16 spm capture twelve of the twenty-one drives ran past 1.2 m,
-// and one reached 2.73 m, because the least-squares slope never fell under the close band.
-static constexpr float MAX_DRIVE_CORD_M = 1.15f;
+// and this is the slide's own cord out. It is a bound and never a floor, so a short pull stays short.
+// Without it the drive runs on into the recovery - on the 16 magnet 16 spm capture twelve of the
+// twenty-one drives ran past 1.2 m, and one reached 2.73 m, because the least-squares slope never fell
+// under the close band.
+static constexpr float MAX_DRIVE_CORD_M = 1.10f;
+// A drive that closed with less cord out than this is not a pull. One turn of the 0.0575 m drum is
+// 0.361 m, and nothing this short has ever been recorded off a hand on this machine: it is the fit
+// reading a wobble off a wheel nobody lifted. Such a drive still ends its phase, because a phase left
+// open swallows the next pull, and earns nothing else - no stroke, no published length, no drag
+// figure, no drive-mean watts, no stroke rate.
+static constexpr float MIN_DRIVE_CORD_M = 0.30f;
 // Filtered readings kept for the fit. 8 cover the window for every wheel the schema allows; when
 // 150 ms holds fewer than 3 (wheels below ~20 edges/s: the 1 and 4 magnet test rigs), the fit
 // takes the newest 3 over whatever span they have - see cycle_rpm_slope_.
@@ -447,8 +453,9 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
     this->drum_radius_ = std::clamp(drum_radius, MIN_DRUM_RADIUS, MAX_DRUM_RADIUS);
   }
   void set_drag_scale(float drag_scale) { this->drag_scale_ = std::clamp(drag_scale, MIN_DRAG_SCALE, MAX_DRAG_SCALE); }
-  /// The cord a pull on this machine can take out, in metres: see MAX_DRIVE_CORD_M. Zero turns the bound
-  /// off, which is what a bench rig with no slide wants.
+  /// The cord a pull on this machine can take out, in metres: see MAX_DRIVE_CORD_M and
+  /// MIN_DRIVE_CORD_M. Zero turns both bounds off, which is what a bench rig with no slide wants -
+  /// there the cord a drive pays out says nothing about the pull.
   void set_max_drive_cord_m(float max_drive_cord_m) { this->max_drive_cord_m_ = max_drive_cord_m; }
 
   void set_drive_sensor(binary_sensor::BinarySensor *sensor) { this->drive_out_ = sensor; }

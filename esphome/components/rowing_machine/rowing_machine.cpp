@@ -232,12 +232,16 @@ void RowingMachine::handle_drive_phase_() {
   // one is worth the drum circumference over the magnet count. drum_radius_ is read live, so calibration
   // moves it.
   const uint32_t drive_pulses = this->total_pulses_at_edge_ - this->drive_in_pulses_;
-  const float cord_m =
-      static_cast<float>(drive_pulses) * TWO_PI_RAD * this->drum_radius_ / static_cast<float>(this->magnets_);
+  const float pulse_cord_m = TWO_PI_RAD * this->drum_radius_ / static_cast<float>(this->magnets_);
+  const float cord_m = static_cast<float>(drive_pulses) * pulse_cord_m;
   // What the drive has lifted the wheel above where its phase opened. A pull that never did that is a
   // wobble of the fit, not a stroke, whatever ends the phase.
   const float swing_rpm = this->cycle_peak_rpm_ - this->cycle_trough_rpm_;
   const bool lifted = swing_rpm >= std::max(CYCLE_MIN_RISE_RPM, CYCLE_MIN_RISE_FRACTION * this->cycle_trough_rpm_);
+  // Whether this drive counts as a pull at all: the wheel has to have been lifted, and the cord it paid
+  // out has to be a pull's worth. The length bound sits in front of everything below because the drive
+  // publishes its own length, and a number under MIN_DRIVE_CORD_M is a wobble the fit invented.
+  const bool counts = lifted && (this->max_drive_cord_m_ == 0.0f || cord_m >= MIN_DRIVE_CORD_M);
   if (this->verbose_) {
     ESP_LOGD(TAG, "Drive pulse %" PRIu32 " rpm %.1f slope %.1f trough %.1f peak %.1f dur %" PRIu32 " ms",
              this->total_pulses_at_edge_, this->avg_rpm_, slope, this->cycle_trough_rpm_, this->cycle_peak_rpm_,
@@ -253,10 +257,12 @@ void RowingMachine::handle_drive_phase_() {
   // to hold before it closes one, so it can never count a stroke on its own.
   const bool run_over = duration_ms >= MAX_DRIVE_DURATION_MS && slope < 0.0f;
   // The cord bound: no pull can take out more cord than the slide has, and the wheel keeps turning after
-  // the handle stops, so a drive that has paid a pull's cord is over whatever the trend says. It ends the
-  // phase on its own because the rise gate cannot hold it open past what is physically possible; the
-  // stroke count still rides on the lift, so a wobble cut at the bound stays uncounted.
-  const bool cord_out = this->max_drive_cord_m_ > 0.0f && cord_m >= this->max_drive_cord_m_;
+  // the handle stops, so a drive that has paid a pull's cord is over whatever the trend says. It ends on
+  // the last pulse still inside the bound - the closed drive publishes its own length, and that figure is
+  // measured a pulse at a time. It ends the phase on its own because the rise gate cannot hold it open
+  // past what is physically possible; the stroke count still rides on the lift, so a wobble cut at the
+  // bound stays uncounted.
+  const bool cord_out = this->max_drive_cord_m_ > 0.0f && cord_m + pulse_cord_m > this->max_drive_cord_m_;
   if (cord_out || ((braking || run_over) && lifted)) {
     this->release_in_rpm_ = this->avg_rpm_;
     this->release_in_ms_ = this->edge_ms_;
@@ -264,22 +270,24 @@ void RowingMachine::handle_drive_phase_() {
     // What this drive lifted the wheel, kept for the release in front of the next one: the release gate
     // asks the next drive for a share of it, and zero here says the drive that just closed was a wobble
     // and earns no stroke. Read before the trough moves on.
-    this->cycle_drive_swing_rpm_ = lifted ? swing_rpm : 0.0f;
+    this->cycle_drive_swing_rpm_ = counts ? swing_rpm : 0.0f;
     // The rise the next drive must show is measured from the bottom of this one's wheel, and the
     // release from here down is where that bottom will sit.
     this->cycle_trough_rpm_ = this->avg_rpm_;
     if (lifted) {
-      this->drive_length_filter_.apply(static_cast<float>(duration_ms));
-      // The drive's mean handle watts: what its engaged cord carried, over the whole drive length
-      // including the pulses the force guard found no honest rate for.
-      this->handle_power_ =
-          this->drive_work_j_ * static_cast<float>(MILLISECONDS_PER_SECOND) / static_cast<float>(duration_ms);
+      if (counts) {
+        this->drive_length_filter_.apply(static_cast<float>(duration_ms));
+        // The drive's mean handle watts: what its engaged cord carried, over the whole drive length
+        // including the pulses the force guard found no honest rate for.
+        this->handle_power_ =
+            this->drive_work_j_ * static_cast<float>(MILLISECONDS_PER_SECOND) / static_cast<float>(duration_ms);
+      }
       if (this->curve_enabled_) {
         this->publish_curve_(drive_pulses, duration_ms);
       }
     }
     this->set_drive_phase_(false);
-    if (lifted) {
+    if (counts) {
 #ifdef USE_SENSOR
       if (this->drive_length_out_ != nullptr) {
         this->drive_length_out_->publish_state(cord_m);
