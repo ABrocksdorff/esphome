@@ -75,6 +75,12 @@ void RowingMachine::handle_edge_(const EdgeSample &edge, uint32_t pulse) {
   this->tick_delta_t_ms_ = this->tick_ms_ - this->last_tick_ms_;
   this->total_pulses_at_edge_ = pulse;
 
+  // INFO not DEBUG on purpose: `debug: true` is the user's switch, not the logger's level.
+  if (this->verbose_) {
+    ESP_LOGI(TAG, "Pulse %" PRIu32 " at %" PRIu32 " ms (%" PRIu32 " us) width %" PRIu32 " us delta %" PRIu32 " ms",
+             pulse, this->edge_ms_, this->edge_microseconds_, this->edge_pulse_width_us_, this->edge_delta_t_ms_);
+  }
+
   if (this->edge_pulse_width_us_ == 0) {
     // The first pulse since boot has no earlier edge to measure a width against, so there is no
     // flywheel speed to take from it yet.
@@ -130,9 +136,6 @@ void RowingMachine::clamp_rpm_() {
 }
 
 void RowingMachine::handle_running_() {
-  if (this->verbose_) {
-    ESP_LOGD(TAG, "Pulse %" PRIu32 " delta %" PRIu32 " ms", this->total_pulses_at_edge_, this->edge_delta_t_ms_);
-  }
   if (!this->is_running_) {
     this->is_running_ = true;
     if (this->high_freq_loop_) {
