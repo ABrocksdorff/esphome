@@ -186,9 +186,19 @@ void RowingMachine::handle_stopped_() {
   if (this->has_valid_stroke_) {
     // The flywheel kept slowing down after the last release phase was measured.
     const uint32_t duration_ms = this->last_edge_ms_ - this->release_in_ms_;
-    this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, false);
+    if (this->stroke_pending_) {
+      // A stroke is normally credited when the drive after it opens, so a spell's last drive would be
+      // dropped. Flush it with the same bookkeeping that credit does; the flag says the drive closed,
+      // so one still open when the wheel stopped earns nothing.
+      this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, true);
+      this->release_length_filter_.apply(static_cast<float>(duration_ms));
+      this->total_strokes_++;
+    } else {
+      this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, false);
+    }
   }
   this->has_valid_stroke_ = false;
+  this->stroke_pending_ = false;
   // A gap longer than the timeout is read as a full stop, so the readings of the spell that
   // just ended are history: a stale filtered rpm, speed or power would lift the first strokes
   // of the next one. The stroke lengths are kept, as they describe the last completed stroke.
@@ -271,6 +281,9 @@ void RowingMachine::handle_drive_phase_() {
     // asks the next drive for a share of it, and zero here says the drive that just closed was a wobble
     // and earns no stroke. Read before the trough moves on.
     this->cycle_drive_swing_rpm_ = counts ? swing_rpm : 0.0f;
+    // The stroke this drive earned is only counted when the next drive opens. Keep that debt, so the
+    // stop can pay it if no next drive comes.
+    this->stroke_pending_ = counts;
     // The rise the next drive must show is measured from the bottom of this one's wheel, and the
     // release from here down is where that bottom will sit.
     this->cycle_trough_rpm_ = this->avg_rpm_;
@@ -351,6 +364,7 @@ void RowingMachine::handle_release_phase_() {
         this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, true);
         this->release_length_filter_.apply(static_cast<float>(duration_ms));
         this->total_strokes_++;
+        this->stroke_pending_ = false;
       }
     } else {
       // The first release end only starts the session: there is no drive behind it to
@@ -730,6 +744,7 @@ void RowingMachine::reset() {
     this->release_in_pulses_ = this->total_pulses_at_edge_;
     this->release_in_rpm_ = this->avg_rpm_;
     this->has_valid_stroke_ = false;
+    this->stroke_pending_ = false;
     this->publish_state(true);
     const bool driving = this->is_drive_phase_;
     this->set_drive_phase_(driving);

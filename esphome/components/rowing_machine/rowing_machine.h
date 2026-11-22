@@ -700,6 +700,10 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   bool is_running_{false};
   bool is_drive_phase_{false};
   bool has_valid_stroke_{false};
+  // A counted drive whose stroke is owed but not paid yet. The credit rides on the next drive opening
+  // (see handle_release_phase_), and the last drive of a spell has no next one: the stop pays it out.
+  // Cleared by whichever of the two takes it, so a drive is never counted twice.
+  bool stroke_pending_{false};
 
   // current stroke
   uint32_t drive_in_ms_{0};
