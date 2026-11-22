@@ -359,6 +359,7 @@ class RowingProbe : public RowingMachine {
   uint32_t edges_dropped() const { return this->edges_dropped_; }
   size_t force_window_count() const { return this->rpm_window_count_; }
   float drive_length_ms() const { return this->drive_length_filter_.value(); }
+  float release_length_ms() const { return this->release_length_filter_.value(); }
   uint32_t stroke_count() const { return this->total_strokes_; }
   float flywheel_rpm() const { return this->avg_rpm_; }
   float measured_rpm() const { return this->raw_rpm_; }
@@ -375,6 +376,9 @@ class RowingProbe : public RowingMachine {
 
 TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   RowingProbe rower;
+  // One magnet means one pulse per turn, so this drive pays 0.361 m of cord and no slide on any machine
+  // bounds a drive that short. The bounds are off the topic here, which is the sensors that get published.
+  rower.set_max_drive_cord_m(0.0f);
   sensor::Sensor strokes, drive_length, stroke_rate, div_ratio;
   binary_sensor::BinarySensor drive, release;
   rower.set_strokes_sensor(&strokes);
@@ -694,6 +698,9 @@ TEST(RowingPhase, TheStreamCarriesTheRawRateOfTheGap) {
 
 TEST(RowingPhase, DragIsOnlyTakenFromAReleaseThatKeptSlowingDown) {
   RowingProbe rower;
+  // One magnet, one pulse per turn: these scripted drives pay 0.361-0.723 m of cord and the test is about
+  // the drag figure, not the slide's cord bounds.
+  rower.set_max_drive_cord_m(0.0f);
   sensor::Sensor drag;
   rower.set_drag_sensor(&drag);
 
@@ -1589,6 +1596,9 @@ TEST(RowingEdge, ABlockedPassDrainsEveryEdgeAndDropsTheOldest) {
 
 TEST(RowingPhase, ResetWhileRunningKeepsTheSessionLive) {
   RowingProbe rower;
+  // One magnet, one pulse per turn: the drive the reset leaves behind pays 0.361 m of cord, and the cord
+  // bounds are not what this test is about.
+  rower.set_max_drive_cord_m(0.0f);
   sensor::Sensor speed, strokes, drive_length;
   binary_sensor::BinarySensor drive, release;
   rower.set_speed_sensor(&speed);
@@ -1646,6 +1656,9 @@ TEST(RowingPhase, ResetWhileStoppedReportsTheStoppedStates) {
 
 TEST(RowingPhase, FirstStrokeNeedsACompleteCycle) {
   RowingProbe rower;
+  // One magnet, one pulse per turn: these drives pay 0.361 m of cord, well under what any slide's cord
+  // floor asks for, and the test is about which cycle ends count as a stroke.
+  rower.set_max_drive_cord_m(0.0f);
   sensor::Sensor strokes;
   rower.set_strokes_sensor(&strokes);
 
@@ -2537,6 +2550,166 @@ TEST(RowingPhase, ASecondMetronomeCaptureReplaysOneDrivePerPull) {
   EXPECT_EQ(rower.edges_dropped(), 0u);
   std::printf("cord-bound capture replay: %lu strokes, cord %.3f-%.3f m\n",
               static_cast<unsigned long>(rower.stroke_count()), shortest, longest);
+}
+
+// The last 24 seconds of a 10-pull field capture, replayed with the device's own numbers: the
+// `Pulse .. at <ms> ms .. width <us> us` lines it logged, as two parallel arrays. It starts mid-spell and
+// ends with the last pulse before the flywheel went silent, so it holds both defects the capture showed -
+// the drives a coasting wheel invents for itself, and the spell's last closed drive, which no later open
+// ever credits. Two of the drives here are the wheel's own (15 and 17 pulses of cord, 0.339 and 0.384 m,
+// in the 264-290 ms before the braking fit ended them) and two are the hand's (23 and 24 pulses at 0.520
+// and 0.543 m). The widths are the device's, not the ones the millisecond clock implies: the clock smooths
+// this tail into a different set of drives.
+static constexpr size_t COAST_PULSES = 530;
+static constexpr uint32_t COAST_EDGE_MS[COAST_PULSES] = {
+    1392601, 1392622, 1392645, 1392668, 1392691, 1392714, 1392738, 1392761, 1392784, 1392807, 1392831, 1392854, 1392879,
+    1392905, 1392930, 1392955, 1392981, 1393006, 1393031, 1393057, 1393083, 1393109, 1393136, 1393162, 1393189, 1393215,
+    1393243, 1393270, 1393297, 1393319, 1393342, 1393361, 1393379, 1393396, 1393412, 1393429, 1393445, 1393461, 1393478,
+    1393493, 1393509, 1393524, 1393540, 1393556, 1393572, 1393587, 1393603, 1393617, 1393632, 1393647, 1393661, 1393675,
+    1393688, 1393702, 1393715, 1393728, 1393741, 1393754, 1393767, 1393779, 1393792, 1393805, 1393818, 1393830, 1393843,
+    1393855, 1393868, 1393881, 1393894, 1393907, 1393921, 1393933, 1393946, 1393958, 1393970, 1393982, 1393995, 1394008,
+    1394021, 1394033, 1394046, 1394059, 1394072, 1394085, 1394098, 1394111, 1394125, 1394138, 1394151, 1394164, 1394178,
+    1394192, 1394206, 1394221, 1394235, 1394249, 1394264, 1394279, 1394293, 1394309, 1394324, 1394339, 1394355, 1394370,
+    1394384, 1394399, 1394415, 1394431, 1394447, 1394463, 1394479, 1394494, 1394511, 1394527, 1394544, 1394560, 1394577,
+    1394593, 1394611, 1394627, 1394644, 1394662, 1394680, 1394698, 1394716, 1394734, 1394752, 1394770, 1394789, 1394808,
+    1394826, 1394844, 1394863, 1394882, 1394902, 1394921, 1394941, 1394961, 1394981, 1395001, 1395021, 1395042, 1395062,
+    1395082, 1395104, 1395124, 1395145, 1395167, 1395188, 1395210, 1395234, 1395256, 1395278, 1395301, 1395324, 1395347,
+    1395370, 1395393, 1395416, 1395439, 1395464, 1395487, 1395512, 1395536, 1395561, 1395587, 1395613, 1395638, 1395663,
+    1395688, 1395714, 1395740, 1395767, 1395794, 1395821, 1395847, 1395875, 1395902, 1395930, 1395959, 1395988, 1396016,
+    1396041, 1396065, 1396087, 1396106, 1396124, 1396140, 1396157, 1396175, 1396191, 1396207, 1396224, 1396240, 1396256,
+    1396272, 1396289, 1396305, 1396321, 1396337, 1396352, 1396367, 1396382, 1396396, 1396411, 1396425, 1396439, 1396452,
+    1396466, 1396479, 1396492, 1396505, 1396518, 1396532, 1396545, 1396557, 1396570, 1396582, 1396595, 1396608, 1396621,
+    1396634, 1396647, 1396659, 1396673, 1396685, 1396698, 1396711, 1396724, 1396737, 1396750, 1396762, 1396774, 1396787,
+    1396800, 1396812, 1396825, 1396839, 1396852, 1396865, 1396878, 1396892, 1396905, 1396919, 1396933, 1396948, 1396962,
+    1396976, 1396990, 1397004, 1397019, 1397033, 1397048, 1397063, 1397079, 1397093, 1397109, 1397124, 1397139, 1397155,
+    1397170, 1397186, 1397202, 1397218, 1397234, 1397250, 1397266, 1397282, 1397299, 1397316, 1397333, 1397349, 1397367,
+    1397383, 1397400, 1397418, 1397436, 1397454, 1397473, 1397491, 1397509, 1397526, 1397544, 1397563, 1397582, 1397602,
+    1397621, 1397639, 1397659, 1397678, 1397698, 1397717, 1397738, 1397758, 1397779, 1397799, 1397820, 1397840, 1397861,
+    1397881, 1397903, 1397925, 1397948, 1397969, 1397992, 1398014, 1398036, 1398059, 1398082, 1398105, 1398129, 1398151,
+    1398174, 1398198, 1398222, 1398246, 1398271, 1398296, 1398321, 1398345, 1398371, 1398396, 1398422, 1398448, 1398474,
+    1398501, 1398528, 1398555, 1398581, 1398607, 1398635, 1398663, 1398691, 1398720, 1398749, 1398777, 1398807, 1398835,
+    1398865, 1398895, 1398924, 1398955, 1398987, 1399017, 1399047, 1399078, 1399110, 1399141, 1399174, 1399207, 1399240,
+    1399273, 1399307, 1399339, 1399373, 1399408, 1399442, 1399478, 1399515, 1399550, 1399584, 1399619, 1399656, 1399692,
+    1399730, 1399768, 1399806, 1399843, 1399882, 1399920, 1399958, 1399998, 1400038, 1400079, 1400121, 1400160, 1400199,
+    1400240, 1400282, 1400324, 1400367, 1400411, 1400454, 1400496, 1400541, 1400584, 1400629, 1400674, 1400720, 1400767,
+    1400815, 1400860, 1400905, 1400951, 1400999, 1401046, 1401095, 1401145, 1401195, 1401242, 1401293, 1401342, 1401393,
+    1401444, 1401496, 1401550, 1401605, 1401656, 1401707, 1401759, 1401814, 1401868, 1401923, 1401979, 1402035, 1402089,
+    1402146, 1402202, 1402259, 1402318, 1402377, 1402438, 1402499, 1402558, 1402615, 1402674, 1402736, 1402797, 1402859,
+    1402922, 1402986, 1403047, 1403112, 1403175, 1403240, 1403307, 1403374, 1403443, 1403514, 1403581, 1403646, 1403713,
+    1403784, 1403851, 1403922, 1403994, 1404065, 1404135, 1404209, 1404281, 1404355, 1404431, 1404508, 1404587, 1404668,
+    1404744, 1404817, 1404894, 1404973, 1405051, 1405133, 1405217, 1405301, 1405382, 1405468, 1405551, 1405638, 1405727,
+    1405817, 1405908, 1406001, 1406089, 1406174, 1406264, 1406360, 1406454, 1406552, 1406652, 1406750, 1406844, 1406943,
+    1407040, 1407141, 1407245, 1407351, 1407463, 1407578, 1407687, 1407791, 1407901, 1408015, 1408126, 1408244, 1408366,
+    1408488, 1408606, 1408732, 1408855, 1408981, 1409114, 1409253, 1409401, 1409554, 1409699, 1409838, 1409986, 1410141,
+    1410296, 1410464, 1410632, 1410796, 1410956, 1411136, 1411312, 1411504, 1411716, 1411935, 1412182, 1412447, 1412711,
+    1412977, 1413285, 1413612, 1413953, 1414318, 1414697, 1415111, 1415538, 1416057, 1416674};
+static constexpr uint32_t COAST_WIDTH_US[COAST_PULSES] = {
+    21949,  22242,  22997,  22532,  22980,  22261,  21968,  23106,  23768,  24970,  23460,  24240,  23880,  24653,
+    23752,  26465,  25044,  25653,  25993,  25149,  25731,  25441,  24904,  26472,  27236,  28415,  27264,  28010,
+    27683,  22216,  22299,  21979,  18398,  17262,  17119,  16239,  16218,  15863,  15119,  15893,  16295,  16889,
+    15977,  16179,  15428,  15424,  14435,  15754,  14744,  14741,  14724,  13756,  13518,  13101,  12561,  13179,
+    13523,  13978,  13210,  13184,  12422,  12413,  11646,  12917,  12424,  12899,  13158,  12587,  12779,  12787,
+    12363,  13091,  12944,  13263,  12633,  12629,  12204,  12271,  11749,  13104,  12673,  13025,  13247,  12701,
+    13022,  13119,  12556,  13437,  13501,  13944,  13802,  14401,  13687,  13931,  13477,  14931,  14473,  14776,
+    15184,  14755,  15705,  14693,  14063,  14926,  15152,  15937,  15542,  16099,  15575,  15805,  15157,  16835,
+    15816,  16533,  16922,  16262,  16242,  16251,  15736,  16502,  17514,  18592,  18065,  18146,  17805,  18104,
+    16874,  18978,  18331,  18852,  19024,  18100,  18298,  18366,  17967,  19467,  20172,  21257,  20267,  20507,
+    19900,  19706,  18947,  21693,  20736,  21147,  21472,  20862,  21182,  21473,  20675,  22427,  23286,  24566,
+    22939,  23339,  22874,  22798,  21452,  23982,  23524,  24213,  24907,  24037,  24737,  24545,  23987,  25535,
+    26069,  27002,  25916,  26352,  25938,  26192,  25292,  28187,  26962,  27746,  28362,  27782,  28452,  28417,
+    26460,  21188,  25796,  21928,  18694,  17681,  16586,  16566,  15571,  17118,  16000,  16430,  16756,  16263,
+    16423,  16010,  15119,  15924,  15764,  16155,  15155,  15050,  14245,  13986,  12939,  14182,  13224,  13537,
+    13647,  13210,  13341,  12901,  12267,  12795,  12833,  13478,  12992,  13012,  12463,  12575,  11879,  13430,
+    12832,  13181,  13364,  12806,  12763,  12574,  11906,  12495,  12808,  13257,  12866,  12994,  12600,  12768,
+    12150,  13787,  13187,  13658,  13818,  13376,  13751,  14731,  13120,  14085,  14516,  15258,  14821,  14664,
+    14346,  14554,  14077,  15951,  15040,  15379,  15895,  14761,  15254,  15181,  14949,  15858,  16572,  17447,
+    16239,  16283,  15779,  16354,  16216,  17823,  16768,  17040,  17370,  17116,  17429,  17632,  17221,  18385,
+    18621,  19128,  17877,  18615,  18525,  18872,  18203,  20018,  18894,  19472,  19920,  19092,  19993,  20056,
+    19209,  20748,  21172,  21801,  20772,  20506,  21049,  21422,  21074,  23247,  21911,  22451,  22869,  22094,
+    22567,  22521,  21597,  23181,  23684,  24988,  24031,  24692,  23944,  24291,  23428,  26040,  24925,  25544,
+    26056,  25350,  26103,  25746,  25209,  26754,  27368,  28570,  27736,  27900,  27436,  27954,  27057,  29991,
+    28739,  29256,  30001,  29166,  29634,  29759,  28861,  30625,  31217,  32644,  31865,  32056,  31622,  32024,
+    31117,  34576,  32983,  33704,  34652,  33625,  34350,  34260,  33331,  35450,  35710,  37845,  36849,  36942,
+    36220,  36784,  35680,  39549,  37667,  38623,  39633,  38510,  39739,  39364,  38251,  40473,  41264,  42770,
+    42086,  42446,  41751,  42293,  40681,  45162,  43163,  44265,  45489,  44329,  45204,  45052,  43779,  46332,
+    47167,  49188,  47796,  48219,  47323,  48056,  46204,  51321,  48973,  50248,  51539,  50246,  51714,  51431,
+    50060,  52826,  52289,  56672,  54554,  54912,  53633,  54391,  52148,  57657,  55137,  56893,  58594,  57213,
+    58840,  58262,  56370,  59602,  60517,  62781,  61557,  62244,  60454,  61056,  58788,  65430,  62677,  64657,
+    66368,  65132,  66756,  66305,  64299,  68144,  68580,  72569,  69681,  70050,  68114,  69060,  66749,  74569,
+    71561,  73651,  75556,  73884,  76202,  75914,  73866,  77990,  76063,  83183,  78922,  79350,  78205,  80853,
+    78501,  87203,  82922,  85536,  87720,  86610,  89191,  88051,  85251,  89818,  91230,  93676,  94131,  96315,
+    94903,  96320,  92339,  101319, 95894,  98720,  102015, 100669, 104923, 106088, 105033, 111214, 108803, 118505,
+    113185, 114105, 112612, 116619, 113681, 126767, 121418, 125469, 128652, 127056, 134744, 139972, 140201, 147241,
+    144996, 159493, 153327, 156062, 159080, 164927, 154652, 169664, 168941, 178425, 188836, 200924, 212723, 224415,
+    239160, 259177, 282242, 302855, 324410, 332905, 357243, 351454, 371773, 439726, 475680, 533203};
+// The pulse that closes the spell's last drive. Everything after it is the flywheel coasting down.
+static constexpr size_t COAST_LAST_DRIVE_CLOSE = 221;
+
+/// Feed the coast capture's edges in [from, to), collecting each drive length as it is published.
+static void feed_coast_capture(RowingProbe &rower, sensor::Sensor &drive_length, std::vector<float> &lengths,
+                               size_t from, size_t to) {
+  for (size_t i = from; i < to; i++) {
+    // The edge in front of the fixture's first one is not in the table, so the width the device measured
+    // across it has no interval of its own here: the first pulse joins the spell without one, as it does
+    // at boot.
+    rower.feed_pulse(COAST_EDGE_MS[i], i == 0 ? 0u : COAST_WIDTH_US[i]);
+    rower.run_loop(COAST_EDGE_MS[i]);
+    if (i >= COAST_LAST_DRIVE_CLOSE) {
+      EXPECT_FALSE(rower.in_drive_phase()) << "the coasting wheel opened a drive at edge " << i;
+    }
+  }
+}
+
+TEST(RowingPhase, TheLastDriveBeforeAStopIsStillCounted) {
+  RowingProbe rower(16);
+  sensor::Sensor drive_length;
+  rower.set_drive_length_sensor(&drive_length);
+  std::vector<float> lengths;
+  drive_length.add_on_state_callback([&lengths](float length_m) { lengths.push_back(length_m); });
+  feed_coast_capture(rower, drive_length, lengths, 0, COAST_PULSES);
+  ASSERT_EQ(lengths.size(), 2u);
+  EXPECT_NEAR(lengths[0], 0.5429f, 1e-3f);
+  EXPECT_NEAR(lengths[1], 0.5202f, 1e-3f);
+  ASSERT_EQ(rower.stroke_count(), 1u) << "only the drive that had another open after it was credited";
+  // The stroke a drive earns is normally paid when the next drive opens. This spell's last drive has no
+  // next one, so the stop pays it - and brings the release measurement a normal credit carries with it.
+  const float release_ms = rower.release_length_ms();
+  const uint32_t silence_ms = COAST_EDGE_MS[COAST_PULSES - 1] + TEST_TIMEOUT_US / MICROSECONDS_PER_MILLISECOND + 1;
+  rower.run_loop(silence_ms);
+  EXPECT_FALSE(rower.running());
+  EXPECT_EQ(rower.stroke_count(), 2u) << "the closed drive the spell ended on is counted by the stop";
+  EXPECT_GT(rower.release_length_ms(), release_ms) << "and its release behind it reached the length filter";
+  // Paid once, not per pass of the loop and not twice for a drive that was already credited on the open.
+  rower.run_loop(silence_ms + 10000);
+  EXPECT_EQ(rower.stroke_count(), 2u);
+  std::printf("coast replay: %lu strokes after the stop, lengths %.3f and %.3f m\n",
+              static_cast<unsigned long>(rower.stroke_count()), lengths[0], lengths[1]);
+}
+
+TEST(RowingPhase, AStoppedCoastInventsNoDrives) {
+  RowingProbe rower(16);
+  sensor::Sensor drive_length;
+  rower.set_drive_length_sensor(&drive_length);
+  std::vector<float> lengths;
+  drive_length.add_on_state_callback([&lengths](float length_m) { lengths.push_back(length_m); });
+  // Up to and including the last drive's close, with the wheel still near 250 rpm.
+  feed_coast_capture(rower, drive_length, lengths, 0, COAST_LAST_DRIVE_CLOSE + 1);
+  ASSERT_EQ(lengths.size(), 2u);
+  ASSERT_EQ(rower.stroke_count(), 1u);
+  // 308 more edges, 20 s of the flywheel throwing itself down to 7 rpm with no catch in any of
+  // them: no drive opens, no length is published, no stroke is counted.
+  feed_coast_capture(rower, drive_length, lengths, COAST_LAST_DRIVE_CLOSE + 1, COAST_PULSES);
+  EXPECT_EQ(rower.stroke_count(), 1u);
+  EXPECT_EQ(lengths.size(), 2u);
+  // The silence adds back exactly the stroke that was already owed from before the coast.
+  rower.run_loop(COAST_EDGE_MS[COAST_PULSES - 1] + TEST_TIMEOUT_US / MICROSECONDS_PER_MILLISECOND + 1);
+  EXPECT_EQ(rower.stroke_count(), 2u);
+  // The two drives the wheel invented paid 0.339 and 0.384 m of cord. None of the lengths that came
+  // through the floor sits in that band, because a drive under 0.50 m ends its phase and earns nothing.
+  for (const float length_m : lengths) {
+    EXPECT_FALSE(length_m > 0.30f && length_m < MIN_DRIVE_CORD_M)
+        << "a drive the coast invented came through the cord floor";
+  }
 }
 
 }  // namespace esphome::rowing_machine::testing

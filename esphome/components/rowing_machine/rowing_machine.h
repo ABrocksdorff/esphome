@@ -117,12 +117,16 @@ static constexpr uint32_t MAX_DRIVE_DURATION_MS = 2000;
 // twenty-one drives ran past 1.2 m, and one reached 2.73 m, because the least-squares slope never fell
 // under the close band.
 static constexpr float MAX_DRIVE_CORD_M = 1.10f;
-// A drive that closed with less cord out than this is not a pull. One turn of the 0.0575 m drum is
-// 0.361 m, and nothing this short has ever been recorded off a hand on this machine: it is the fit
-// reading a wobble off a wheel nobody lifted. Such a drive still ends its phase, because a phase left
-// open swallows the next pull, and earns nothing else - no stroke, no published length, no drag
-// figure, no drive-mean watts, no stroke rate.
-static constexpr float MIN_DRIVE_CORD_M = 0.30f;
+// A drive that closed with less cord out than this is not a pull. Such a drive still ends its phase,
+// because a phase left open swallows the next pull, and earns nothing else - no stroke, no published
+// length, no drag figure, no drive-mean watts, no stroke rate.
+// The floor sits at 0.50 m because that is where a coast cannot reach. A freely spinning flywheel at
+// 150-185 rpm still pays 0.34-0.38 m inside the 255-290 ms it takes the fit to call that drive over,
+// so anything down at a drum turn (0.361 m) lets those phantoms through and they count as strokes: the
+// 10 pull capture published four of them at 0.34, 0.36, 0.38 and 0.34 m, against real pulls in the same
+// runs measuring 0.65-1.08 m.
+// What that costs: a deliberate half-slide pull shorter than 0.50 m is no longer counted as a stroke.
+static constexpr float MIN_DRIVE_CORD_M = 0.50f;
 // Filtered readings kept for the fit. 8 cover the window for every wheel the schema allows; when
 // 150 ms holds fewer than 3 (wheels below ~20 edges/s: the 1 and 4 magnet test rigs), the fit
 // takes the newest 3 over whatever span they have - see cycle_rpm_slope_.
