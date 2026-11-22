@@ -395,7 +395,7 @@ with §5.
 | `DRAG_SENSOR_SCALE` | 1e6 | drag sensor = `−λ·1e6` (boot reading 300 — not Concept2's drag factor) |
 | `SPEED_SMOOTHING_MS` / `POWER_SMOOTHING_MS` | 5000 | EMA time constants |
 | `RPM_FILTER_ALPHA` / `DRAG_FILTER_ALPHA` / `DURATION_FILTER_ALPHA` | 0.6 / 0.3 / 0.3 | per pulse / per stroke / per stroke |
-| `MIN_DRIVE_DURATION_MS` / `MIN_RELEASE_DURATION_MS` | 500 / 750 | phase minimums |
+| `CYCLE_RATE_WINDOW_US` / `CYCLE_OPEN_RATE_RPM_S` = `CYCLE_CLOSE_RATE_RPM_S` / `CYCLE_MIN_RISE_RPM` + `CYCLE_MIN_RISE_FRACTION` | 150 ms / 25 / 15 rpm + 10 % | slope hysteresis flipping the phases; no phase minimums any more. The rise is measured from the lowest filtered rpm of the spell, seeded from its first reading that sees a turning wheel |
 | `CURVE_MIN_INTERVAL_MS` | 25 | throttle on the mid-drive stream only: every edge of a 16 magnet wheel up to 150 rpm |
 | schema ranges | speed 1–3, power 1–5, deceleration 0–1, magnets 1–64 | |
 
@@ -623,6 +623,12 @@ slack rather than sitting on exact equality. The interval has to be stored
 rather than inferred from the neighbouring edge, because the window is also refilling after every
 stop, and above 321 rpm it never holds a pulse 700 ms old at all: the oldest entry there is then the
 reference, with no neighbour in the ring to infer from (`RowingForce.AWindowStillRefillingMeasuresNoNewtons`).
+
+A third refusal rides on the sign of the ring entry's rpm: a reading the deceleration floor lifted
+was itself impossible - a missed flywheel edge reads a five-times-slowed wheel - and it may never
+serve as the subtraction's reference, because subtracting from an artefact invents acceleration the
+wheel never had. (`RowingForce.OneMissedEdgeDoesNotMoveTheStrokePeak`: the pulse after a miss lands
+on the pre-miss reference instead of the artefact, and the stroke peak does not notice the miss.)
 
 0.0 in `"F"` and in `kraft` means there was no honest rate for that pulse, not that the pull let go.
 A drive whose pulses are all guarded publishes 0.0 N, and a curve that dips to 0 in the middle of a

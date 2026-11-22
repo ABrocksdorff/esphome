@@ -71,9 +71,39 @@ static constexpr float RPM_TO_RAD_PER_S = 0.10471976f;
 static constexpr float DRAG_TABLE_STEP_RPM = 25.0f;
 inline constexpr std::array<float, 13> DRAG_TABLE_RPM_PER_S{0.0f,  2.3f,  6.5f,   11.9f,  21.6f,  35.5f, 53.3f,
                                                             70.0f, 85.0f, 100.8f, 117.5f, 134.9f, 153.0f};
-// A drive or a release must last this long before its rpm change ends the phase.
-static constexpr uint32_t MIN_DRIVE_DURATION_MS = 500;
-static constexpr uint32_t MIN_RELEASE_DURATION_MS = 750;
+// The cycle state machine reads the flywheel's trend, not its step-to-step direction: the least
+// squares slope of the clamped, filtered rpm across this window. 150 ms holds 5-7 edges of the
+// 16 magnet wheel at rowing rates (25-40 ms apart at 150-240 rpm), long enough to see a pull start
+// and short enough to catch the coast before the next pull.
+static constexpr uint32_t CYCLE_RATE_WINDOW_US = 150000;
+// The band the trend has to clear to flip a phase. Raw per-pulse rpm jitters +-15 rpm at 25 ms
+// spacing, which is +-600 rpm/s step to step and +-100 rpm/s across a 150 ms fit - far above any
+// sane threshold - so the fit uses the clamped and filtered rpm, whose noise sits under
+// +-10 rpm/s. The slowest recorded pulls still run +50 rpm/s, and every coast in the 16 magnet
+// capture reads -29 rpm/s or steeper.
+static constexpr float CYCLE_OPEN_RATE_RPM_S = 25.0f;
+static constexpr float CYCLE_CLOSE_RATE_RPM_S = 25.0f;
+// A drive only closes once its pull actually turned the wheel: the filtered rpm must peak this far
+// above where the phase opened (15 rpm at low speeds, 10 % of a fast wheel). Without it a release
+// wobble that grazed the open band counts itself a stroke at ~1.4 s, which is the exact hum the
+// duration floors used to break into a stroke-rate limit cycle.
+static constexpr float CYCLE_MIN_RISE_RPM = 15.0f;
+static constexpr float CYCLE_MIN_RISE_FRACTION = 0.10f;
+// Backstop for the drive the fit never brings back negative: below ~90 rpm the drag floor caps the
+// braking under the close band, so a gentle pull at a slow wheel would otherwise sit in the drive
+// phase for ever and no stroke would ever be counted. Longer than any drive a rower makes: the seven
+// real pulls of the capture ran 0.20-0.65 s and took up 0.2-0.8 m of cord (the cord wraps the
+// 0.0575 m drum direct, no gearing, 0.361 m per flywheel revolution), and the slowest sane warm-up
+// rate, 16 spm, gives a drive of about 1.5 s. It waits for the trend to turn, so a pull still lifting
+// the wheel is never cut in half. Closing a drive is not counting a stroke: opening still needs the
+// +band and the counted stroke still needs the rise confirmation, so this cannot set the stroke rate
+// the way the 500/750 ms floors it replaces free-ran at their own sum.
+static constexpr uint32_t MAX_DRIVE_DURATION_MS = 2000;
+// Filtered readings kept for the fit. 8 cover the window for every wheel the schema allows; when
+// 150 ms holds fewer than 3 (wheels below ~20 edges/s: the 1 and 4 magnet test rigs), the fit
+// takes the newest 3 over whatever span they have - see cycle_rpm_slope_.
+// ponytail: 64 bytes; the fit never needs more edges than 150 ms of them
+static constexpr size_t CYCLE_RATE_HISTORY = 8;
 // A rowing split is 500 m of boat travel; the passed-split targets step by the same.
 static constexpr uint32_t SPLIT_DISTANCE_M = 500;
 // The stored drag is a per-millisecond log decay rate; the scales turn it into the
@@ -492,8 +522,15 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   struct RpmEdge {
     uint32_t edge_us;
     uint32_t period_us;
+    float rpm;  // negative when the deceleration floor lifted it: the sensor reading was impossible
+  };
+  // The cycle window: the filtered rpm of each recent edge and its microsecond stamp, newest at the
+  // head. Fixed size, nothing allocated after setup.
+  struct CycleReading {
+    uint32_t edge_us;
     float rpm;
   };
+  static_assert(sizeof(CycleReading) == 8, "the cycle window's RAM cost is CYCLE_RATE_HISTORY of these");
   /// Add this pulse's raw rpm, its edge and the interval it was measured over to the force window.
   void remember_rpm_(uint32_t edge_us, uint32_t period_us, float rpm);
   /// Raw rpm rate in rpm per second: this pulse's rpm against the newest stored pulse at least
@@ -504,6 +541,12 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   /// The force window entry `back` pulses back: 1 is the pulse being processed, 2 the one before
   /// it, and `FORCE_RATE_HISTORY` the oldest held.
   const RpmEdge &rpm_window_slot_(size_t back) const;
+  /// The least squares slope of the filtered rpm over the cycle window, in rpm per second: the
+  /// newest 3 readings at minimum, spread over `CYCLE_RATE_WINDOW_US` where edges come that fast.
+  /// NAN when too few readings exist yet, which makes the phase handlers hold their decision.
+  float cycle_rpm_slope_() const;
+  /// The cycle window entry `back` readings back: 1 is the pulse being processed.
+  const CycleReading &cycle_window_slot_(size_t back) const;
   void update_drag_(float start_rpm, float end_rpm, uint32_t duration_ms, bool to_filter);
   void init_drag_();
 
@@ -587,6 +630,15 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   std::array<RpmEdge, FORCE_RATE_HISTORY> rpm_window_{};
   size_t rpm_window_head_{0};
   size_t rpm_window_count_{0};
+  std::array<CycleReading, CYCLE_RATE_HISTORY> cycle_window_{};
+  size_t cycle_window_head_{0};
+  size_t cycle_window_count_{0};
+  // The lowest filtered rpm of the spell so far, and the highest of the drive in progress: the peak
+  // confirmation that closes a drive is measured between these. The trough carries -1 while a spell
+  // has no reading to measure from: a spell that started at 0 would hand its first drive a free
+  // rise confirmation, because the flywheel never runs backwards.
+  float cycle_trough_rpm_{-1.0f};
+  float cycle_peak_rpm_{0.0f};
   EmaFilter rpm_filter_{RPM_FILTER_ALPHA};
   EmaFilter drag_filter_{DRAG_FILTER_ALPHA};
   TimedEmaFilter speed_filter_{SPEED_SMOOTHING_MS};

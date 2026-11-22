@@ -87,10 +87,19 @@ void RowingMachine::handle_edge_(const EdgeSample &edge, uint32_t pulse) {
   this->clamp_rpm_();
   this->avg_rpm_ = this->filter_rpm_ ? this->rpm_filter_.apply(this->clamped_rpm_) : this->clamped_rpm_;
 
+  // The cycle window carries the filtered rpm: raw per-pulse jitter is far wider than the
+  // transition band, so the trend the phase machine rides has to come from the smoothed reading.
+  this->cycle_window_[this->cycle_window_head_] = CycleReading{this->edge_microseconds_, this->avg_rpm_};
+  this->cycle_window_head_ = (this->cycle_window_head_ + 1) % CYCLE_RATE_HISTORY;
+  if (this->cycle_window_count_ < CYCLE_RATE_HISTORY) {
+    this->cycle_window_count_++;
+  }
+
   // Every accepted pulse joins the force window, release pulses included: at the catch the
   // reference the force needs is the quiet tail before the drive. The interval the rpm was measured
   // over travels with it, because that is what says whether the reference is still honest.
-  this->remember_rpm_(this->edge_microseconds_, this->edge_pulse_width_us_, this->raw_rpm_);
+  this->remember_rpm_(this->edge_microseconds_, this->edge_pulse_width_us_,
+                      this->clamped_rpm_ > this->raw_rpm_ ? -this->raw_rpm_ : this->raw_rpm_);
 
   this->handle_running_();
   this->publish_target_();
@@ -189,6 +198,10 @@ void RowingMachine::handle_stopped_() {
   this->handle_power_ = 0.0f;
   this->rpm_window_count_ = 0;
   this->rpm_window_head_ = 0;
+  this->cycle_window_count_ = 0;
+  this->cycle_window_head_ = 0;
+  this->cycle_trough_rpm_ = -1.0f;  // no bottom to confirm the first drive against until a reading arrives
+  this->cycle_peak_rpm_ = 0.0f;
   this->last_avg_rpm_ = 0.0f;
   this->last_clamped_rpm_ = 0.0f;
   // The flywheel came to rest at the last pulse, so the silence up to this pass earns the
@@ -208,16 +221,35 @@ void RowingMachine::handle_stopped_() {
 }
 
 void RowingMachine::handle_drive_phase_() {
+  this->cycle_peak_rpm_ = std::max(this->cycle_peak_rpm_, this->avg_rpm_);
+  const float slope = this->cycle_rpm_slope_();
   const uint32_t duration_ms = this->edge_ms_ - this->drive_in_ms_;
-  if (this->avg_rpm_ < this->last_avg_rpm_ && duration_ms > MIN_DRIVE_DURATION_MS) {
+  if (this->verbose_) {
+    ESP_LOGD(TAG, "Drive pulse %" PRIu32 " rpm %.1f slope %.1f trough %.1f peak %.1f dur %" PRIu32 " ms",
+             this->total_pulses_at_edge_, this->avg_rpm_, slope, this->cycle_trough_rpm_, this->cycle_peak_rpm_,
+             duration_ms);
+  }
+  // The drive ends when the pull lets go: the filtered wheel braking at the close rate or harder,
+  // and its pull having actually lifted the wheel by the minimum rise above where the phase opened.
+  // A release wobble that only grazed the open band gets no stroke out of that.
+  const bool braking = slope < -CYCLE_CLOSE_RATE_RPM_S;
+  // The backstop, and only a backstop: the wheel is braking, just too gently for the band because the
+  // drag floor is shallow at slow speeds. It waits for the trend to turn, so a pull that is still
+  // lifting the wheel is never cut in half, and it cannot open a drive - the rise gate below still has
+  // to hold before it closes one, so it can never count a stroke on its own.
+  const bool run_over = duration_ms >= MAX_DRIVE_DURATION_MS && slope < 0.0f;
+  if ((braking || run_over) && this->cycle_peak_rpm_ - this->cycle_trough_rpm_ >=
+                                   std::max(CYCLE_MIN_RISE_RPM, CYCLE_MIN_RISE_FRACTION * this->cycle_trough_rpm_)) {
     this->release_in_rpm_ = this->avg_rpm_;
     this->release_in_ms_ = this->edge_ms_;
     this->release_in_pulses_ = this->total_pulses_at_edge_;
+    // The rise the next drive must show is measured from the bottom of this one's wheel, and the
+    // release from here down is where that bottom will sit.
+    this->cycle_trough_rpm_ = this->avg_rpm_;
     this->drive_length_filter_.apply(static_cast<float>(duration_ms));
     const uint32_t drive_pulses = this->total_pulses_at_edge_ - this->drive_in_pulses_;
     // The drive's mean handle watts: what its engaged cord carried, over the whole drive length
-    // including the pulses the force guard found no honest rate for. duration_ms is at least
-    // MIN_DRIVE_DURATION_MS here.
+    // including the pulses the force guard found no honest rate for.
     this->handle_power_ =
         this->drive_work_j_ * static_cast<float>(MILLISECONDS_PER_SECOND) / static_cast<float>(duration_ms);
     if (this->curve_enabled_) {
@@ -235,11 +267,31 @@ void RowingMachine::handle_drive_phase_() {
 }
 
 void RowingMachine::handle_release_phase_() {
+  const float slope = this->cycle_rpm_slope_();
   const uint32_t duration_ms = this->edge_ms_ - this->release_in_ms_;
-  if (this->avg_rpm_ > this->last_avg_rpm_ && duration_ms > MIN_RELEASE_DURATION_MS) {
+  // The bottom of the next pull is the lowest the filtered wheel reaches before its rise. A spell has
+  // none to start with, and the pulse that ends its opening silence measures that silence, not the
+  // wheel the first pull turns: seed from the reading after it, so a spell's first drive has a real
+  // rise to confirm and is not passed for free by a flywheel that never runs backwards.
+  if (this->cycle_trough_rpm_ < 0.0f) {
+    if (this->edge_delta_t_ms_ <= this->timeout_us_ / MICROSECONDS_PER_MILLISECOND) {
+      this->cycle_trough_rpm_ = this->avg_rpm_;
+    }
+  } else {
+    this->cycle_trough_rpm_ = std::min(this->cycle_trough_rpm_, this->avg_rpm_);
+  }
+  if (this->verbose_) {
+    ESP_LOGD(TAG, "Release pulse %" PRIu32 " rpm %.1f slope %.1f trough %.1f dur %" PRIu32 " ms",
+             this->total_pulses_at_edge_, this->avg_rpm_, slope, this->cycle_trough_rpm_, duration_ms);
+  }
+  // A drive opens on the wheel's rise, whenever the fit sees it: no minimum release length in
+  // front of the catch any more.
+  if (slope > CYCLE_OPEN_RATE_RPM_S) {
     this->set_release_phase_(false);
     this->set_drive_phase_(true);
-    // The pull starts here, so the drive's peak force and its work total start with it.
+    // The pull starts here: the peak force, the work total and the peak confirmation the drive
+    // closes on all start from this reading.
+    this->cycle_peak_rpm_ = this->avg_rpm_;
     this->handle_force_peak_ = 0.0f;
     this->drive_work_j_ = 0.0f;
     if (this->curve_enabled_) {
@@ -295,6 +347,49 @@ const RowingMachine::RpmEdge &RowingMachine::rpm_window_slot_(size_t back) const
   return this->rpm_window_[(this->rpm_window_head_ + FORCE_RATE_HISTORY - back) % FORCE_RATE_HISTORY];
 }
 
+const RowingMachine::CycleReading &RowingMachine::cycle_window_slot_(size_t back) const {
+  return this->cycle_window_[(this->cycle_window_head_ + CYCLE_RATE_HISTORY - back) % CYCLE_RATE_HISTORY];
+}
+
+float RowingMachine::cycle_rpm_slope_() const {
+  if (this->cycle_window_count_ < 3) {
+    return NAN;  // nothing to fit yet: the phase handlers hold their last decision
+  }
+  // Walk back from the newest reading to the oldest one inside the window.
+  const uint32_t newest_us = this->cycle_window_slot_(1).edge_us;
+  size_t count = 1;
+  while (count < this->cycle_window_count_ &&
+         newest_us - this->cycle_window_slot_(count + 1).edge_us <= CYCLE_RATE_WINDOW_US) {
+    count++;
+  }
+  // ponytail: below ~20 edges a second (the 1 and 4 magnet test rigs, a wheel just restarted)
+  // 150 ms holds under 3 readings; fit the newest 3 over whatever span they cover instead of
+  // holding the phase shut forever. A 16 magnet wheel at rowing rates always has 3 inside the
+  // window, so on the machine this never fires.
+  if (count < 3) {
+    count = 3;
+  }
+  const uint32_t base_us = this->cycle_window_slot_(count).edge_us;
+  float sx = 0.0f;
+  float sy = 0.0f;
+  float sxx = 0.0f;
+  float sxy = 0.0f;
+  for (size_t back = count; back >= 1; back--) {
+    const CycleReading &reading = this->cycle_window_slot_(back);
+    const float x = static_cast<float>(reading.edge_us - base_us) / 1000000.0f;
+    sx += x;
+    sy += reading.rpm;
+    sxx += x * x;
+    sxy += x * reading.rpm;
+  }
+  const float n = static_cast<float>(count);
+  const float den = n * sxx - sx * sx;
+  if (den <= 0.0f) {
+    return NAN;
+  }
+  return (n * sxy - sx * sy) / den;
+}
+
 float RowingMachine::windowed_rpm_rate_(uint32_t edge_us, float rpm) const {
   // The pulse being processed has just joined the window, so it sits one entry behind the head and
   // the walk starts at the pulse before it. Unsigned subtraction on the microsecond counter stays
@@ -305,12 +400,18 @@ float RowingMachine::windowed_rpm_rate_(uint32_t edge_us, float rpm) const {
   }
   size_t reference_back = this->rpm_window_count_;  // the widest span the window holds
   for (size_t back = 2; back < this->rpm_window_count_; back++) {
+    if (this->rpm_window_slot_(back).rpm < 0.0f) {
+      continue;  // a floor-corrected rpm (a missed edge) is a sensor artifact, not a wheel
+    }
     if (edge_us - this->rpm_window_slot_(back).edge_us >= FORCE_RATE_WINDOW_US) {
       reference_back = back;
       break;
     }
   }
   const RpmEdge &reference = this->rpm_window_slot_(reference_back);
+  if (reference.rpm < 0.0f) {
+    return NAN;  // nothing but artifacts behind us: no rate, no newtons
+  }
   const uint32_t span_us = edge_us - reference.edge_us;
   // A pulse's rpm is the mean over the interval that produced it, so subtracting that mean is only
   // honest across a span as wide as the interval it was taken over: at the catch the reference is
