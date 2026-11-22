@@ -205,6 +205,7 @@ void RowingMachine::handle_stopped_() {
   this->cycle_window_head_ = 0;
   this->cycle_trough_rpm_ = -1.0f;  // no bottom to confirm the first drive against until a reading arrives
   this->cycle_peak_rpm_ = 0.0f;
+  this->cycle_drive_swing_rpm_ = 0.0f;
   this->last_avg_rpm_ = 0.0f;
   this->last_clamped_rpm_ = 0.0f;
   // The flywheel came to rest at the last pulse, so the silence up to this pass earns the
@@ -227,48 +228,65 @@ void RowingMachine::handle_drive_phase_() {
   this->cycle_peak_rpm_ = std::max(this->cycle_peak_rpm_, this->avg_rpm_);
   const float slope = this->cycle_rpm_slope_();
   const uint32_t duration_ms = this->edge_ms_ - this->drive_in_ms_;
+  // Metres of cord the drive has paid out so far, not a pulse count: a pulse is 1/magnets of a turn, so
+  // one is worth the drum circumference over the magnet count. drum_radius_ is read live, so calibration
+  // moves it.
+  const uint32_t drive_pulses = this->total_pulses_at_edge_ - this->drive_in_pulses_;
+  const float cord_m =
+      static_cast<float>(drive_pulses) * TWO_PI_RAD * this->drum_radius_ / static_cast<float>(this->magnets_);
+  // What the drive has lifted the wheel above where its phase opened. A pull that never did that is a
+  // wobble of the fit, not a stroke, whatever ends the phase.
+  const float swing_rpm = this->cycle_peak_rpm_ - this->cycle_trough_rpm_;
+  const bool lifted = swing_rpm >= std::max(CYCLE_MIN_RISE_RPM, CYCLE_MIN_RISE_FRACTION * this->cycle_trough_rpm_);
   if (this->verbose_) {
     ESP_LOGD(TAG, "Drive pulse %" PRIu32 " rpm %.1f slope %.1f trough %.1f peak %.1f dur %" PRIu32 " ms",
              this->total_pulses_at_edge_, this->avg_rpm_, slope, this->cycle_trough_rpm_, this->cycle_peak_rpm_,
              duration_ms);
   }
-  // The drive ends when the pull lets go: the filtered wheel braking at the close rate or harder,
-  // and its pull having actually lifted the wheel by the minimum rise above where the phase opened.
-  // A release wobble that only grazed the open band gets no stroke out of that.
+  // The drive ends when the pull lets go: the filtered wheel braking at the close rate or harder, and its
+  // pull having actually lifted the wheel. A release wobble that only grazed the open band gets no stroke
+  // out of that.
   const bool braking = slope < -CYCLE_CLOSE_RATE_RPM_S;
   // The backstop, and only a backstop: the wheel is braking, just too gently for the band because the
   // drag floor is shallow at slow speeds. It waits for the trend to turn, so a pull that is still
   // lifting the wheel is never cut in half, and it cannot open a drive - the rise gate below still has
   // to hold before it closes one, so it can never count a stroke on its own.
   const bool run_over = duration_ms >= MAX_DRIVE_DURATION_MS && slope < 0.0f;
-  if ((braking || run_over) && this->cycle_peak_rpm_ - this->cycle_trough_rpm_ >=
-                                   std::max(CYCLE_MIN_RISE_RPM, CYCLE_MIN_RISE_FRACTION * this->cycle_trough_rpm_)) {
+  // The cord bound: no pull can take out more cord than the slide has, and the wheel keeps turning after
+  // the handle stops, so a drive that has paid a pull's cord is over whatever the trend says. It ends the
+  // phase on its own because the rise gate cannot hold it open past what is physically possible; the
+  // stroke count still rides on the lift, so a wobble cut at the bound stays uncounted.
+  const bool cord_out = this->max_drive_cord_m_ > 0.0f && cord_m >= this->max_drive_cord_m_;
+  if (cord_out || ((braking || run_over) && lifted)) {
     this->release_in_rpm_ = this->avg_rpm_;
     this->release_in_ms_ = this->edge_ms_;
     this->release_in_pulses_ = this->total_pulses_at_edge_;
+    // What this drive lifted the wheel, kept for the release in front of the next one: the release gate
+    // asks the next drive for a share of it, and zero here says the drive that just closed was a wobble
+    // and earns no stroke. Read before the trough moves on.
+    this->cycle_drive_swing_rpm_ = lifted ? swing_rpm : 0.0f;
     // The rise the next drive must show is measured from the bottom of this one's wheel, and the
     // release from here down is where that bottom will sit.
     this->cycle_trough_rpm_ = this->avg_rpm_;
-    this->drive_length_filter_.apply(static_cast<float>(duration_ms));
-    const uint32_t drive_pulses = this->total_pulses_at_edge_ - this->drive_in_pulses_;
-    // The drive's mean handle watts: what its engaged cord carried, over the whole drive length
-    // including the pulses the force guard found no honest rate for.
-    this->handle_power_ =
-        this->drive_work_j_ * static_cast<float>(MILLISECONDS_PER_SECOND) / static_cast<float>(duration_ms);
-    if (this->curve_enabled_) {
-      this->publish_curve_(drive_pulses, duration_ms);
+    if (lifted) {
+      this->drive_length_filter_.apply(static_cast<float>(duration_ms));
+      // The drive's mean handle watts: what its engaged cord carried, over the whole drive length
+      // including the pulses the force guard found no honest rate for.
+      this->handle_power_ =
+          this->drive_work_j_ * static_cast<float>(MILLISECONDS_PER_SECOND) / static_cast<float>(duration_ms);
+      if (this->curve_enabled_) {
+        this->publish_curve_(drive_pulses, duration_ms);
+      }
     }
     this->set_drive_phase_(false);
+    if (lifted) {
 #ifdef USE_SENSOR
-    if (this->drive_length_out_ != nullptr) {
-      // Metres of cord the drive paid out, not a pulse count: a pulse is 1/magnets of a turn, so one is
-      // worth the drum circumference over the magnet count. drum_radius_ is read live, so calibration moves it.
-      const float cord_m =
-          static_cast<float>(drive_pulses) * TWO_PI_RAD * this->drum_radius_ / static_cast<float>(this->magnets_);
-      this->drive_length_out_->publish_state(cord_m);
-    }
+      if (this->drive_length_out_ != nullptr) {
+        this->drive_length_out_->publish_state(cord_m);
+      }
 #endif
-    this->publish_all_();
+      this->publish_all_();
+    }
     this->set_release_phase_(true);
   }
 }
@@ -291,9 +309,15 @@ void RowingMachine::handle_release_phase_() {
     ESP_LOGD(TAG, "Release pulse %" PRIu32 " rpm %.1f slope %.1f trough %.1f dur %" PRIu32 " ms",
              this->total_pulses_at_edge_, this->avg_rpm_, slope, this->cycle_trough_rpm_, duration_ms);
   }
-  // A drive opens on the wheel's rise, whenever the fit sees it: no minimum release length in
-  // front of the catch any more.
-  if (slope > CYCLE_OPEN_RATE_RPM_S) {
+  // A drive opens on the wheel's rise, whenever the fit sees it: no minimum release length in front of
+  // the catch any more. It does need a real release behind it, or the count below credits one stroke for
+  // every stroke the drive swallows. The fit clears the open band on noise one or two pulses after a
+  // close, so a real release means the wheel taking back a share of what the last drive lifted it. The
+  // first drive of a spell has no previous lift to measure against, so it opens on the rise alone.
+  const bool released = this->cycle_drive_swing_rpm_ <= 0.0f ||
+                        this->cycle_peak_rpm_ - this->cycle_trough_rpm_ >=
+                            std::max(CYCLE_MIN_RISE_RPM, CYCLE_RELEASE_FRACTION * this->cycle_drive_swing_rpm_);
+  if (released && slope > CYCLE_OPEN_RATE_RPM_S) {
     this->set_release_phase_(false);
     this->set_drive_phase_(true);
     // The pull starts here: the peak force, the work total and the peak confirmation the drive
@@ -305,7 +329,6 @@ void RowingMachine::handle_release_phase_() {
       this->publish_curve_(0, 0);
     }
     if (this->has_valid_stroke_) {
-      this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, true);
       // The drive phase is taken from the pulse before the release ended, so the
       // first acceleration sample is not counted twice.
       this->drive_in_ms_ = this->last_edge_ms_;
@@ -313,8 +336,14 @@ void RowingMachine::handle_release_phase_() {
       if (this->curve_enabled_) {
         this->publish_curve_(this->total_pulses_at_edge_ - this->drive_in_pulses_, this->edge_delta_t_ms_);
       }
-      this->release_length_filter_.apply(static_cast<float>(duration_ms));
-      this->total_strokes_++;
+      // The stroke, the drag figure and the release length only travel with a drive that lifted the
+      // wheel: the close leaves the swing at zero for one that did not, so a wobble the cord bound cut
+      // short is neither a stroke nor a drag measurement.
+      if (this->cycle_drive_swing_rpm_ > 0.0f) {
+        this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, true);
+        this->release_length_filter_.apply(static_cast<float>(duration_ms));
+        this->total_strokes_++;
+      }
     } else {
       // The first release end only starts the session: there is no drive behind it to
       // measure a drag against, and it is not a completed stroke either.

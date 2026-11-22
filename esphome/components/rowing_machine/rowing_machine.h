@@ -91,6 +91,14 @@ static constexpr float CYCLE_CLOSE_RATE_RPM_S = 25.0f;
 // duration floors used to break into a stroke-rate limit cycle.
 static constexpr float CYCLE_MIN_RISE_RPM = 15.0f;
 static constexpr float CYCLE_MIN_RISE_FRACTION = 0.10f;
+// How much of the last drive's lift the release has to take back before a new drive may open. The fit
+// clears its own open band on noise one or two pulses after any close - on the 16 magnet 16 spm capture
+// the least-squares slope runs +-140 rpm/s across a quiet release - and a drive opened that soon has no
+// release of its own: it is still open when the next catch comes, and it is credited one stroke for
+// every stroke it swallowed. It is measured against the lift of the drive it follows, so a warm-up pull
+// and a hard one are asked for the same shape of curve. 30 % is mid-plateau: 20 % to 50 % all score the
+// same 21 strokes on that capture, against the 3 it counted before.
+static constexpr float CYCLE_RELEASE_FRACTION = 0.30f;
 // Backstop for the drive the fit never brings back negative: below ~90 rpm the drag floor caps the
 // braking under the close band, so a gentle pull at a slow wheel would otherwise sit in the drive
 // phase for ever and no stroke would ever be counted. Longer than any drive a rower makes: the seven
@@ -101,6 +109,14 @@ static constexpr float CYCLE_MIN_RISE_FRACTION = 0.10f;
 // +band and the counted stroke still needs the rise confirmation, so this cannot set the stroke rate
 // the way the 500/750 ms floors it replaces free-ran at their own sum.
 static constexpr uint32_t MAX_DRIVE_DURATION_MS = 2000;
+// The cord a pull can take out, which the wheel cannot see. The handle stops at the end of its pull and
+// the flywheel goes on turning on its own inertia, so a drive that has paid out this much cord is over
+// whatever the trend says. The machine's pulls run 0.8-1.1 m from catch to finish and cannot pass 1.2 m,
+// and this sits under that bound with a little way to spare: 1.15 m is a little over three turns of the
+// 0.0575 m drum. It is a bound and never a floor, so a short pull stays short. Without it the drive runs
+// on into the recovery - on the 16 magnet 16 spm capture twelve of the twenty-one drives ran past 1.2 m,
+// and one reached 2.73 m, because the least-squares slope never fell under the close band.
+static constexpr float MAX_DRIVE_CORD_M = 1.15f;
 // Filtered readings kept for the fit. 8 cover the window for every wheel the schema allows; when
 // 150 ms holds fewer than 3 (wheels below ~20 edges/s: the 1 and 4 magnet test rigs), the fit
 // takes the newest 3 over whatever span they have - see cycle_rpm_slope_.
@@ -431,6 +447,9 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
     this->drum_radius_ = std::clamp(drum_radius, MIN_DRUM_RADIUS, MAX_DRUM_RADIUS);
   }
   void set_drag_scale(float drag_scale) { this->drag_scale_ = std::clamp(drag_scale, MIN_DRAG_SCALE, MAX_DRAG_SCALE); }
+  /// The cord a pull on this machine can take out, in metres: see MAX_DRIVE_CORD_M. Zero turns the bound
+  /// off, which is what a bench rig with no slide wants.
+  void set_max_drive_cord_m(float max_drive_cord_m) { this->max_drive_cord_m_ = max_drive_cord_m; }
 
   void set_drive_sensor(binary_sensor::BinarySensor *sensor) { this->drive_out_ = sensor; }
   void set_release_sensor(binary_sensor::BinarySensor *sensor) { this->release_out_ = sensor; }
@@ -581,6 +600,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   float parasitic_torque_{DEFAULT_PARASITIC_TORQUE};
   float drum_radius_{DEFAULT_DRUM_RADIUS};
   float drag_scale_{DEFAULT_DRAG_SCALE};
+  float max_drive_cord_m_{MAX_DRIVE_CORD_M};
   const bool filter_rpm_;
   bool high_freq_loop_{false};
   bool verbose_{false};
@@ -642,6 +662,10 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   // rise confirmation, because the flywheel never runs backwards.
   float cycle_trough_rpm_{-1.0f};
   float cycle_peak_rpm_{0.0f};
+  // How far the drive that last closed lifted the wheel, in rpm: the release in front of the next drive
+  // is measured against it. Zero until a drive has closed, so the first drive of a spell opens on its
+  // rise alone.
+  float cycle_drive_swing_rpm_{0.0f};
   EmaFilter rpm_filter_{RPM_FILTER_ALPHA};
   EmaFilter drag_filter_{DRAG_FILTER_ALPHA};
   TimedEmaFilter speed_filter_{SPEED_SMOOTHING_MS};
