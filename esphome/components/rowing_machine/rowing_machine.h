@@ -608,6 +608,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   std::array<volatile EdgeSample, EDGE_RING_SIZE> edge_ring_{};
   uint32_t edges_read_{0};
   uint32_t edges_dropped_{0};
+  uint32_t debug_pulse_seq_{0};  // debug line only: 0-based, counts the pulses it logged, reset with the session
 
   // the pulse being processed
   uint32_t tick_ms_{0};

@@ -77,8 +77,8 @@ void RowingMachine::handle_edge_(const EdgeSample &edge, uint32_t pulse) {
 
   // INFO not DEBUG on purpose: `debug: true` is the user's switch, not the logger's level.
   if (this->verbose_) {
-    ESP_LOGI(TAG, "Pulse %" PRIu32 " at %" PRIu32 " ms (%" PRIu32 " us) width %" PRIu32 " us delta %" PRIu32 " ms",
-             pulse, this->edge_ms_, this->edge_microseconds_, this->edge_pulse_width_us_, this->edge_delta_t_ms_);
+    ESP_LOGI(TAG, "Pulse %" PRIu32 " seq %" PRIu32 " at %" PRIu32 " ms (%" PRIu32 " us) width %" PRIu32 " us", pulse,
+             this->debug_pulse_seq_++, this->edge_ms_, this->edge_microseconds_, this->edge_pulse_width_us_);
   }
 
   if (this->edge_pulse_width_us_ == 0) {
@@ -661,6 +661,7 @@ void RowingMachine::publish_initial_states_() {
 void RowingMachine::reset() {
   this->total_time_ms_ = 0;
   this->total_strokes_ = 0;
+  this->debug_pulse_seq_ = 0;
   this->next_target_m_ = SPLIT_DISTANCE_M;
   this->rpm_filter_.reset();
   this->speed_filter_.reset();
