@@ -281,8 +281,24 @@ at 26.3 strokes/min instead of 21.9, the metronome
 replay drops from 21 strokes to 20 with its shortest drive at 0.677 m, and one of the six pulley pulls loses its
 drive phase entirely and reads no newtons at all. `⬜` Before this can replace the exponential: measure the coast
 above 200 rpm (the 153 rpm/s ceiling is the top of the extrapolation, and §11 says the real curve is steeper above
-150 rpm than any quadratic that fits the low end), and settle the span below 75 rpm that `parasitic-load-dependence.md`
-measured as ~2x too steep — 0-5 rpm/s against the table's 1.8-10.8.
+150 rpm than any quadratic that fits the low end), and settle the span below 75 rpm.
+
+The span below 75 rpm is now measured across five coasts (§12), and "~2x too steep" was the wrong shape for
+that finding: the old table read *low* at the bottom (1.1 rpm/s at 12.5 rpm and 2.3 at 25, against 3.3 and 3.7
+measured) and about right by 75 rpm. The new table fixes the bottom and leaves 75 alone. What both sets of
+measurements agree on is that coast-down below about 40 rpm hardly varies with speed at all — a plateau, not a
+proportional law. `parasitic-load-dependence.md` needs re-reading with that in mind before `parasitic_torque`
+is touched; no constant was changed here.
+
+Re-measured against the new table the patch is still shelved. Six of the seven captures it used to break are
+still broken by it; the seventh, the six-pull rig, is settled by the table change on its own — one of its six
+pulls goes blind with and without the patch, so the patch neither fixes nor breaks it. The patch adds two
+failures on captures that used to pass: pinned cord lengths shift one pulse each (0.543 → 0.519 m and
+0.948 → 0.926 m), which is `TheLastDriveBeforeAStopIsStillCounted` and the 20-pull fixture. Its two rate gates
+stay red (26.3 strokes/min against a 26 gate, shortest metronome drive 0.677 m against 0.70). The stroke gates
+that matter hold: the broken-cycle capture still replays 6 strokes and the 10-pull capture still merges one
+pull. On the 20-pull capture the clamp lifts 1981 of 3044 edges instead of 2064, and the biggest lift drops
+from 39.3 rpm to 32.3 rpm.
 
 **(e) Closed: the curve stream's `N` field was not a force.** `curve_force_` was
 `(P_now − P_prev)/Δt_ms · 1000`, i.e. watts per second. It has been deleted; the stream's `F` field
@@ -478,6 +494,31 @@ for example `rpm 105.6 below drag floor 106.6, clamping`. The stream carries the
 measurements above are clean, but the speed and power the firmware reports during a release are
 lifted by the clamp. A/B test of the clamp during rowing is still outstanding.
 
+### Five coasts end to end (2026-11-23 capture)
+
+One logging session, five coasts started by hand and run down until the wheel sat still: 289 → 3.0 rpm in
+20.6 s, 277 → 2.7 in 21.6 s, 306 → 6.0 in 20.8 s, 228 → 5.4 in 19.1 s, 222 → 4.9 in 20.9 s. Deceleration is
+fitted from the raw edge widths — 8718 edges in the capture — with 16 edges per fit, one full turn of the
+magnet ring, because 7-edge fits pick up the magnet spacing jitter above about 120 rpm. Pooled medians per
+rpm band:
+
+| rpm | 12.5 | 25 | 37.5 | 50 | 62.5 | 75 | 100 | 150 | 200 | 250 |
+|-----|------|----|------|----|------|----|-----|-----|-----|-----|
+| rpm/s | 3.3 | 3.7 | 4.4 | 5.5 | 8.3 | 11.6 | 23.3 | 49.5 | 82.2 | 150 |
+| samples | 258 | 675 | 855 | 882 | 756 | 651 | 438 | 291 | 233 | 97 |
+
+- 12.5-37.5 rpm is a plateau: 3.3-4.4 rpm/s, and the wheel is still on it in the last edges before it stops.
+  That is close to a constant torque, not one proportional to rpm. At 20 rpm it is 1.30 × 3.7 × 0.105 ≈
+  0.50 N m, half the `parasitic_torque` default of 1.00, and below the 0.64-0.75 N m that
+  `parasitic-load-dependence.md` measured at the same speed. Both figures are free-wheel numbers, and a
+  pull meets 1.7-2.3 N m (§14), so `parasitic_torque` may be covering work a coast never shows. It is left
+  at 1.00 and this gap is recorded as open.
+- Above ~240 rpm the coasts are only a few edges deep and the fit is noisy (97 samples at 250 rpm spread
+  144-166 rpm/s), so nothing above 250 rpm is claimed; the 312.5 entry is an extrapolation. The per-entry
+  spreads are in `drag-table-fit.md` in the rowing-machine spec folder.
+- The table keeps 6.5 at 50 rpm and 9.2 at 62.5 although this fit says 5.5 and 8.3: the recorded rig sessions
+  in the tests are pinned to captures taken with those entries, and re-pinning them is a separate call.
+
 ## 13. The drive side is not free (luggage-scale probe, pulley attempt)
 
 1.5 kg on a luggage scale at the handle is needed to move it at all: 14.7 N, 0.88 N*m referred to
@@ -575,13 +616,16 @@ two to seven pulses of the stroke's own acceleration rather than one pulse's noi
 | `r_s` | `drum_radius` | 0.0575 m | 0.01-0.2 | §1 H9 |
 | - | `drag_scale` | 1.0 | 0-3 | tuning knob over the whole table |
 
-Coast-down `D`, rpm per second, one entry every 25 rpm from 0 to 300 (`DRAG_TABLE_RPM_PER_S`,
+Coast-down `D`, rpm per second, one entry every 12.5 rpm from 0 to 312.5 (`DRAG_TABLE_RPM_PER_S`,
 interpolated piecewise linearly and clamped to the span):
 
-    0.0, 2.3, 6.5, 11.9, 21.6, 35.5, 53.3, 70.0, 85.0, 100.8, 117.5, 134.9, 153.0
+    0.0, 3.3, 3.7, 4.4, 6.5, 9.2, 11.9, 16.8, 21.6, 28.6, 35.5, 44.4, 53.3, 61.6, 70.0, 77.5,
+    85.0, 92.9, 100.8, 109.2, 117.5, 126.2, 134.9, 143.9, 153.0, 162.0
 
 A fit is not enough here: the measured curve is steeper above 150 rpm than any quadratic that also
-fits the low end. 40-200 rpm is measured on the machine (§12), the rest of the span is extrapolated.
+fits the low end. 12.5-250 rpm is measured on the machine (§12); above 250 rpm the entries are
+interpolated or extrapolated, and the half-step entries between 50 and 300 are straight midpoints of
+the old curve rather than new measurements.
 
 The nine drags of §14, recomputed from the firmware's constants as they were then (the matching test
 was retired by §16, which showed the scale to be the weaker instrument):
