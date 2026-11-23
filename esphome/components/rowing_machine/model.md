@@ -270,6 +270,20 @@ feeds the next release measurement the drift can compound until the flywheel loo
 `⬜` Observable that separates this from (c): over one long steady piece, does the reported
 `drag` fall (swirl physics, (c)) or climb (clamp compounding)? ____
 
+Replacing that floor with the measured table (`calc_coast_rate` at the previous rpm; the patch is saved as
+`scratch/clamp-table-swap.patch` in the rowing-machine spec folder) was tried on the 20-pull capture and it does cut
+the compounding: the clamp lifts 1988 of 3044 edges instead of 2064, and the biggest lift drops from 39.3 rpm to
+32.3 rpm. It did not land. The two floors cross: the table floor is lower through the middle of a real piece, and
+*higher* at the ends that matter — above 300 rpm where the table clamps flat at 153 rpm/s, and at the ~100 rpm the
+rig fixtures live, where the boot's seeded `DEFAULT_DRAG` allows a faster decay than the table does. Lifting
+braking that used to pass moves segmentation: on committed captures the broken-cycle replay runs the same 6 strokes
+at 26.3 strokes/min instead of 21.9, the metronome
+replay drops from 21 strokes to 20 with its shortest drive at 0.677 m, and one of the six pulley pulls loses its
+drive phase entirely and reads no newtons at all. `⬜` Before this can replace the exponential: measure the coast
+above 200 rpm (the 153 rpm/s ceiling is the top of the extrapolation, and §11 says the real curve is steeper above
+150 rpm than any quadratic that fits the low end), and settle the span below 75 rpm that `parasitic-load-dependence.md`
+measured as ~2x too steep — 0-5 rpm/s against the table's 1.8-10.8.
+
 **(e) Closed: the curve stream's `N` field was not a force.** `curve_force_` was
 `(P_now − P_prev)/Δt_ms · 1000`, i.e. watts per second. It has been deleted; the stream's `F` field
 and the `handle_power` entity (§15) are the newton and the watt figures now.
