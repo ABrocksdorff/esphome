@@ -68,11 +68,16 @@ static constexpr float DEFAULT_DRAG_SCALE = 1.0f;
 static constexpr float RPM_TO_RAD_PER_S = 0.10471976f;
 // rad in a whole turn; one turn of the drum pays out TWO_PI_RAD * drum_radius of cord
 static constexpr float TWO_PI_RAD = 6.2831853f;
-// Coast-down rate of the free flywheel in rpm per second, one entry every 25 rpm from 0 to 300.
-// 40-200 rpm is measured on the machine, the rest of the span is extrapolated (model.md §11-§12).
-static constexpr float DRAG_TABLE_STEP_RPM = 25.0f;
-inline constexpr std::array<float, 13> DRAG_TABLE_RPM_PER_S{0.0f,  2.3f,  6.5f,   11.9f,  21.6f,  35.5f, 53.3f,
-                                                            70.0f, 85.0f, 100.8f, 117.5f, 134.9f, 153.0f};
+// Coast-down rate of the free flywheel in rpm per second, one entry every 12.5 rpm, 0 to 312.5 rpm -
+// the highest wheel this machine has been measured turning (model.md §12). The entries at 25 rpm and
+// above are the ones the old grid measured; the 12.5 rpm steps between them are their straight-line
+// midpoints, so nothing above 50 rpm changes shape. The step halves because the coast-down fit
+// (model.md §12, three coasts from 310 rpm to a dead stop) shows a 3.3-4.4 rpm/s PLATEAU across
+// 12.5-37.5 rpm: a constant-torque floor that a 0 at 0 rpm and 2.3 at 25 rpm cannot both hold.
+static constexpr float DRAG_TABLE_STEP_RPM = 12.5f;
+inline constexpr std::array<float, 26> DRAG_TABLE_RPM_PER_S{
+    0.0f,  3.3f,  3.7f,  4.4f,  6.5f,  9.2f,   11.9f,  16.8f,  21.6f,  28.6f,  35.5f,  44.4f,  53.3f,
+    61.6f, 70.0f, 77.5f, 85.0f, 92.9f, 100.8f, 109.2f, 117.5f, 126.2f, 134.9f, 143.9f, 153.0f, 162.0f};
 // The cycle state machine reads the flywheel's trend, not its step-to-step direction: the least
 // squares slope of the clamped, filtered rpm across this window. 150 ms holds 5-7 edges of the
 // 16 magnet wheel at rowing rates (25-40 ms apart at 150-240 rpm), long enough to see a pull start

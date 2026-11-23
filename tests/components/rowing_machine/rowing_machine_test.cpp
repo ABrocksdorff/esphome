@@ -78,13 +78,16 @@ TEST(CalcCoastRate, ReadsTheTableAtItsPoints) {
 }
 
 TEST(CalcCoastRate, InterpolatesBetweenThePoints) {
-  EXPECT_NEAR(calc_coast_rate(87.5f, 1.0f), (11.9f + 21.6f) / 2.0f, 1e-4f);
-  EXPECT_NEAR(calc_coast_rate(10.0f, 1.0f), 0.4f * 2.3f, 1e-5f);
+  // 18.75 rpm sits halfway between the two plateau entries: across 12.5-25 rpm the coast-down rate
+  // barely moves, which is the whole reason the grid is 12.5 rpm wide there.
+  EXPECT_NEAR(calc_coast_rate(18.75f, 1.0f), (3.3f + 3.7f) / 2.0f, 1e-5f);
+  EXPECT_NEAR(calc_coast_rate(93.75f, 1.0f), (16.8f + 21.6f) / 2.0f, 1e-4f);
+  EXPECT_NEAR(calc_coast_rate(10.0f, 1.0f), 0.8f * 3.3f, 1e-5f);
 }
 
 TEST(CalcCoastRate, ALookupOutsideTheTableReadsItsNearestEnd) {
   EXPECT_FLOAT_EQ(calc_coast_rate(-25.0f, 1.0f), 0.0f);
-  EXPECT_FLOAT_EQ(calc_coast_rate(400.0f, 1.0f), 153.0f);
+  EXPECT_FLOAT_EQ(calc_coast_rate(400.0f, 1.0f), 162.0f);
 }
 
 TEST(CalcCoastRate, DragScaleScalesTheWholeTable) {
@@ -537,10 +540,10 @@ TEST(RowingPhase, ForceCurveStreamFollowsTheStroke) {
 
   // The drive ends: the fit reads the brake (-98 rpm/s) and the closing pulse's rate is taken
   // across the force window, 750 down to 560.7 rpm over 1.4 s is -135.2 rpm/s, slower than the
-  // 153.0 rpm/s the coast table promises above its top entry, so the newtons stay positive.
+  // 162.0 rpm/s the coast table promises above its top entry, so the newtons stay positive.
   rower.feed_pulse(2600, 107000);  // 560.7 rpm
   rower.run_loop(2600);
-  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1400,"rpm":560.7,"gap":1400,"drive":1,"F":59.6})");
+  EXPECT_EQ(curve.get_state(), R"({"p":1,"ms":1400,"rpm":560.7,"gap":1400,"drive":1,"F":80.9})");
 
   // The release ends: the markers that open the new drive, their newtons 0 because the phase only
   // flips after the force is computed. The drive counts from the pulse before the release ended.
@@ -597,7 +600,7 @@ TEST(RowingPhase, ForceCurveStreamIsThrottledToFortyHertz) {
   rower.run_loop(1600);
   rower.feed_pulse(1620, 208000);  // 288.5 rpm
   rower.run_loop(1620);
-  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"rpm":288.5,"gap":20,"drive":1,"F":544.9})");
+  EXPECT_EQ(curve.get_state(), R"({"p":6,"ms":600,"rpm":288.5,"gap":20,"drive":1,"F":544.8})");
 
   // The entity reports the peak of the drive that just closed, not that closing sample. The pull ran
   // the wheel at a steady 300 rpm; inside a 600 ms drive no pulse is 700 ms behind the window's
