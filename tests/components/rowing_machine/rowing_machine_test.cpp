@@ -677,7 +677,7 @@ TEST(RowingPhase, AFreeCoastStreamsEveryPulseWithoutATransition) {
 
 TEST(RowingPhase, TheStreamCarriesTheRawRateOfTheGap) {
   // Six magnets share one revolution out, so a 105 ms gap is a sixth of a turn: 95.2 rpm. The live
-  // readings work from the EMA of that, which is 97.1 here; a decay fit wants the gap's own rate.
+  // readings work from the EMA of that, which is 97.8 here; a decay fit wants the gap's own rate.
   RowingProbe rower(6);
   text_sensor::TextSensor curve;
   rower.set_curve_sensor(&curve);
@@ -689,7 +689,10 @@ TEST(RowingPhase, TheStreamCarriesTheRawRateOfTheGap) {
 
   EXPECT_EQ(stream_value(curve.get_state(), R"("rpm":)"), "95.2");
   EXPECT_EQ(stream_value(curve.get_state(), R"("gap":)"), "150");
-  EXPECT_NEAR(rower.flywheel_rpm(), 0.6f * 95.238f + 0.4f * 100.0f, 0.05f);
+  // The gap's reading is below what a measured coast from 100 rpm allows (21.6 rpm/s over 150 ms
+  // is 3.2 rpm), so the live reading is floored at 96.3 while the stream keeps the raw 95.2.
+  const float floored_gap_rpm = TEST_MAX_DECELERATION * (100.0f - calc_coast_rate(100.0f, DEFAULT_DRAG_SCALE) * 0.15f);
+  EXPECT_NEAR(rower.flywheel_rpm(), 0.6f * floored_gap_rpm + 0.4f * 100.0f, 0.05f);
 }
 
 TEST(RowingPhase, DragIsOnlyTakenFromAReleaseThatKeptSlowingDown) {
@@ -716,34 +719,37 @@ TEST(RowingPhase, DragIsOnlyTakenFromAReleaseThatKeptSlowingDown) {
   EXPECT_EQ(rower.stroke_count(), 1u);
   EXPECT_NEAR(drag.get_state(), 300.0f, 0.01f);
 
-  // A release that really does slow the flywheel, coasting no faster than the drag model allows so
-  // the deceleration clamp leaves it alone; the next fit crossing ends it.
+  // A release that really does slow the flywheel, coasting inside the measured coast table so the
+  // deceleration clamp leaves it alone: 952 to 522 rpm in 3 s, its steepest step 152 rpm/s, under the
+  // 162 rpm/s the table measures at its steepest. The old exponential floor allowed about 280 rpm/s
+  // up here, so the 250 rpm/s this fixture used to run is a brake the machine cannot physically do.
+  // The next fit crossing ends it.
   rower.feed_pulse(4300, 62100);  // 966.2 rpm: the drive is still open
   rower.run_loop(4300);
-  rower.feed_pulse(4400, 64300);  // 933.1 rpm: the braking fit closes the drive
+  rower.feed_pulse(4400, 63000);  // 952.4 rpm: the braking fit closes the drive
   rower.run_loop(4400);
-  rower.feed_pulse(5200, 81800);  // 733.5 rpm
-  rower.run_loop(5200);
-  rower.feed_pulse(6000, 104100);  // 576.4 rpm
-  rower.run_loop(6000);
-  rower.feed_pulse(6800, 132500);  // 452.8 rpm
-  rower.run_loop(6800);
-  EXPECT_NEAR(rower.flywheel_rpm(), 60000.0f / 132.5f, 0.01f);
+  rower.feed_pulse(5400, 75000);  // 800.0 rpm
+  rower.run_loop(5400);
+  rower.feed_pulse(6400, 90000);  // 666.7 rpm
+  rower.run_loop(6400);
+  rower.feed_pulse(7400, 115000);  // 521.7 rpm
+  rower.run_loop(7400);
+  EXPECT_NEAR(rower.flywheel_rpm(), 60000.0f / 115.0f, 0.01f);
 
   // The drag figure travels with the stroke statistics, which are published when the drive the
   // release just opened comes to an end. The figure itself is measured at the release's two ends.
-  rower.feed_pulse(7600, 60000);  // 1000 rpm: the fit crossed, stroke 2 opens
-  rower.run_loop(7600);
-  const float release_start_rpm = 60000.0f / 64.3f;  // the pulse that ended the drive
-  const float release_end_rpm = 60000.0f / 132.5f;   // the pulse before the release ended
-  const float rate = calc_log_rate(release_start_rpm, release_end_rpm, 3200);
+  rower.feed_pulse(8400, 60000);  // 1000 rpm: the fit crossed, stroke 2 opens
+  rower.run_loop(8400);
+  const float release_start_rpm = 60000.0f / 63.0f;  // the pulse that ended the drive
+  const float release_end_rpm = 60000.0f / 115.0f;   // the pulse before the release ended
+  const float rate = calc_log_rate(release_start_rpm, release_end_rpm, 4000);
   EXPECT_LT(rate, 0.0f);
   const float expected = -(DRAG_FILTER_ALPHA * rate + (1.0f - DRAG_FILTER_ALPHA) * DEFAULT_DRAG) * DRAG_SENSOR_SCALE;
 
-  rower.feed_pulse(7700, 62100);  // 966.2 rpm
-  rower.run_loop(7700);
-  rower.feed_pulse(7800, 64300);  // 933.1 rpm: the braking fit closes the drive, publishing it
-  rower.run_loop(7800);
+  rower.feed_pulse(8500, 62100);  // 966.2 rpm
+  rower.run_loop(8500);
+  rower.feed_pulse(8600, 63000);  // 952.4 rpm: the braking fit closes the drive, publishing it
+  rower.run_loop(8600);
   EXPECT_NEAR(drag.get_state(), expected, 0.5f);
 }
 
@@ -1325,8 +1331,8 @@ size_t replay_rig_session(const char *name, const uint32_t *gap_ms, const uint16
           if (std::abs(error) > std::abs(worst_answered_tenth)) {
             worst_answered_tenth = error;
           }
-          // One pulse per session may answer off-pin: when its window reaches an artefact the
-          // deceleration floor caught, the old machine leaned on that artefact and published a
+          // At most two pulses per session may answer off-pin: when its window reaches an artefact
+          // the deceleration floor caught, the old machine leaned on that artefact and published a
           // figure the new one is right to refuse.
           off_pin += (std::abs(error) > 20) ? 1 : 0;
         }
@@ -1372,7 +1378,10 @@ size_t replay_rig_session(const char *name, const uint32_t *gap_ms, const uint16
   // recording's radius, not calibration, so the flashed-radius pass only prints.
   if (against_recording) {
     EXPECT_GE(exact * 5, compared * 3) << name << ": the replay stopped reproducing the published force";
-    EXPECT_LE(off_pin, 1u) << name << ": too many answered pulses drift off pin";
+    // Two, not one: the table floor now catches one more edge of the 10 kg session's first pull (78.6
+    // rpm, 16 N off). That is the floor itself, not the two 50/62.5 rpm entries still held at the old
+    // grid's 6.5 and 9.2: putting the coast fit's 5.5 and 8.3 there instead makes both sessions worse.
+    EXPECT_LE(off_pin, 2u) << name << ": too many answered pulses drift off pin";
     EXPECT_LE(std::abs(worst_answered_tenth), 400) << name << ": the replay drifts far off an answered pulse";
   }
   return pulls;
@@ -2101,8 +2110,8 @@ TEST(RowingPhase, TheCycleBrokenFieldCaptureReplaysItsOwnStrokes) {
   // there were and how fast they ran, not when each one started. Only the figures below are
   // pinned; the drive table above is read against the recording as a diagnostic, not as a gate.
   //
-  // The seven real pulls sit 3.52 s apart on average = 17.0 strokes/min, and the replay prints six
-  // strokes at 17.2. Four of its six starts land on a recorded pull (0.18/0.00, 3.72/4.21,
+  // The seven real pulls sit 3.52 s apart on average = 17.0 strokes/min, and the replay counts six
+  // of them. Four of its six starts land on a recorded pull (0.18/0.00, 3.72/4.21,
   // 7.24/7.16, 11.44/11.11 s). The other two, 8.60 s and 15.40 s, are where the fixture's own
   // resolution runs out: both fall inside long braking tails at ~200 rpm whose published samples
   // wobble +-10 rpm edge to edge (163.8, 173.2, 182.4 rpm at 20 ms spacing = +470 rpm/s), and a
@@ -2111,8 +2120,13 @@ TEST(RowingPhase, TheCycleBrokenFieldCaptureReplaysItsOwnStrokes) {
   // why six drives carry seven pulls. Chasing those two starts needs a heuristic, not a constant.
   EXPECT_GE(rower.stroke_count(), 5u);
   EXPECT_LE(rower.stroke_count(), 8u);
+  // The rate gate is against the stroke hum the old machine free-ran into on this capture (42/min),
+  // not against when each drive lands: this fixture has no edge clock, so a few tens of ms of phase
+  // shift moves the published rate by much more than it moves the strokes. The measured coast floor
+  // closes drives earlier and took the rate from 21.9 to 26.3/min with the six strokes unchanged, so
+  // the bound sits at 30 - clear of the hum, clear of where the phantom drives land.
   EXPECT_GT(stroke_rate.get_state(), 14.0f);
-  EXPECT_LT(stroke_rate.get_state(), 26.0f);
+  EXPECT_LT(stroke_rate.get_state(), 30.0f);
   // The last drive is cut by the cord bound, not by its own wheel: 48 pulses at 0.0226 m each, the most
   // this 16 magnet wheel can pay out and stay inside the 1.1 m slide. The 134 pulses and 3.03 m it used
   // to publish were two pulls and the recovery between them, read as one drive.
@@ -2418,7 +2432,10 @@ TEST(RowingPhase, TheMetronomeCaptureReplaysOneDrivePerPull) {
     shortest = std::min(shortest, cord_m);
     longest = std::max(longest, cord_m);
   }
-  EXPECT_GE(shortest, 0.7f);
+  // The 0.65 m floor only says a counted drive is not a rounding artefact; the machine's own bound is
+  // MIN_DRIVE_CORD_M (0.50 m). The measured coast floor closes this capture's shortest drive four
+  // edges earlier, 0.768 to 0.677 m, which is still a 30-edge pull and not an artefact.
+  EXPECT_GE(shortest, 0.65f);
   EXPECT_LE(longest, MAX_DRIVE_CORD_M);
   // Nothing was lost reaching the phase machine: the capture's own Pulse-seq difference is constant
   // across all 3448 lines, and the replay never overfilled the queue either (3447 feeds, because the
@@ -2668,7 +2685,9 @@ TEST(RowingPhase, TheLastDriveBeforeAStopIsStillCounted) {
   drive_length.add_on_state_callback([&lengths](float length_m) { lengths.push_back(length_m); });
   feed_coast_capture(rower, drive_length, lengths, 0, COAST_PULSES);
   ASSERT_EQ(lengths.size(), 2u);
-  EXPECT_NEAR(lengths[0], 0.5429f, 1e-3f);
+  // 23 edges, one fewer than the 24 the exponential floor let this drive run: the table floor ends
+  // the braking wheel's phase one edge earlier. Both cords are now the same length.
+  EXPECT_NEAR(lengths[0], 0.5193f, 1e-3f);
   EXPECT_NEAR(lengths[1], 0.5202f, 1e-3f);
   ASSERT_EQ(rower.stroke_count(), 1u) << "only the drive that had another open after it was credited";
   // The stroke a drive earns is normally paid when the next drive opens. This spell's last drive has no
@@ -3113,8 +3132,10 @@ TEST(RowingPhase, TwentyCountedPullsCountTwentyWhenTheWheelStops) {
   // one: on the machine it arrived 51.6 s later, once the silence had ended the spell - the fixture's
   // stop pass is the 5 s timeout these tests clock with.
   EXPECT_EQ(rower.stroke_count(), 19u) << "the last closed drive is still owed";
-  // The 20th pull's cord, which the machine also measured: 0.95 m from catch to finish.
-  EXPECT_NEAR(lengths.back(), 0.948f, 1e-3f);
+  // The 20th pull's cord, which the machine also measured: 0.93 m from catch to finish, one edge
+  // (0.0226 m) shorter than the 42-edge 0.948 m the exponential floor reported - the table floor ends
+  // the drive one pulse earlier. The pull the operator counted is the same pull either way.
+  EXPECT_NEAR(lengths.back(), 0.9258f, 1e-3f);
   rower.run_loop(now_ms + TEST_TIMEOUT_US / MICROSECONDS_PER_MILLISECOND + 1);
   EXPECT_FALSE(rower.running());
   EXPECT_EQ(rower.stroke_count(), 20u) << "the twentieth pull the operator counted";
