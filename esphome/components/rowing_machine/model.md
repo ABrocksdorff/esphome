@@ -260,45 +260,52 @@ should trend down over a long piece. That is physics, not a fault. `⬜` Measure
 steady rate, log `drag` — start value ____ , end value ____ , shape (monotone / noisy /
 plateau) ____.
 
-**(d) The deceleration floor can compound.** `clamp_rpm_` floors rpm at
+**(d) Closed: the deceleration floor is the measured coast table.** `clamp_rpm_` used to floor rpm at
 `max_deceleration · rpm · exp(λ Δt)` — single body and exponential — with `λ` the average over
-the whole spell. It does bite on a real fast drop (a host test lifts 560.7 to ≈588 rpm). Two
-problems: the assumed shape is wrong (§6a) and the `λ` it uses is taken from the flattest part
+the whole spell. It did bite on a real fast drop (a host test lifts 560.7 to ≈588 rpm). Two
+problems: the assumed shape is wrong (§6a) and the `λ` it used is taken from the flattest part
 of the release, so it is already too small in magnitude. A too-small `|λ|` puts the floor close
 to the previous rpm, ordinary deceleration gets lifted towards it, and because the lifted rpm
 feeds the next release measurement the drift can compound until the flywheel looks frictionless.
 `⬜` Observable that separates this from (c): over one long steady piece, does the reported
 `drag` fall (swirl physics, (c)) or climb (clamp compounding)? ____
 
-Replacing that floor with the measured table (`calc_coast_rate` at the previous rpm; the patch is saved as
-`scratch/clamp-table-swap.patch` in the rowing-machine spec folder) was tried on the 20-pull capture and it does cut
-the compounding: the clamp lifts 1988 of 3044 edges instead of 2064, and the biggest lift drops from 39.3 rpm to
-32.3 rpm. It did not land. The two floors cross: the table floor is lower through the middle of a real piece, and
-*higher* at the ends that matter — above 300 rpm where the table clamps flat at 153 rpm/s, and at the ~100 rpm the
-rig fixtures live, where the boot's seeded `DEFAULT_DRAG` allows a faster decay than the table does. Lifting
-braking that used to pass moves segmentation: on committed captures the broken-cycle replay runs the same 6 strokes
-at 26.3 strokes/min instead of 21.9, the metronome
-replay drops from 21 strokes to 20 with its shortest drive at 0.677 m, and one of the six pulley pulls loses its
-drive phase entirely and reads no newtons at all. `⬜` Before this can replace the exponential: measure the coast
-above 200 rpm (the 153 rpm/s ceiling is the top of the extrapolation, and §11 says the real curve is steeper above
-150 rpm than any quadratic that fits the low end), and settle the span below 75 rpm.
+The floor is now `max_deceleration · (rpm_prev − D(rpm_prev) · Δt)`, with `D` the measured
+coast-down table of §12 read at the previous clamped rpm and scaled by `drag_scale`. Same knob
+semantics: `max_deceleration` still multiplies the floor and `0` or below still switches the clamp
+off. `calc_rpm_after_rate` went with the exponential; `calc_log_rate` and the drag average stay,
+they still feed the `drag` sensor and `calc_speed`.
 
-The span below 75 rpm is now measured across five coasts (§12), and "~2x too steep" was the wrong shape for
-that finding: the old table read *low* at the bottom (1.1 rpm/s at 12.5 rpm and 2.3 at 25, against 3.3 and 3.7
-measured) and about right by 75 rpm. The new table fixes the bottom and leaves 75 alone. What both sets of
-measurements agree on is that coast-down below about 40 rpm hardly varies with speed at all — a plateau, not a
-proportional law. `parasitic-load-dependence.md` needs re-reading with that in mind before `parasitic_torque`
-is touched; no constant was changed here.
+A/B on the two field captures, replayed faithfully (device ms plus the logged `width_us`):
 
-Re-measured against the new table the patch is still shelved. Six of the seven captures it used to break are
-still broken by it; the seventh, the six-pull rig, is settled by the table change on its own — one of its six
-pulls goes blind with and without the patch, so the patch neither fixes nor breaks it. The patch adds two
-failures on captures that used to pass: pinned cord lengths shift one pulse each (0.543 → 0.519 m and
-0.948 → 0.926 m), which is `TheLastDriveBeforeAStopIsStillCounted` and the 20-pull fixture. Its two rate gates
-stay red (26.3 strokes/min against a 26 gate, shortest metronome drive 0.677 m against 0.70). The stroke gates
-that matter hold: the broken-cycle capture still replays 6 strokes and the 10-pull capture still merges one
-pull. On the 20-pull capture the clamp lifts 1981 of 3044 edges instead of 2064, and the biggest lift drops
-from 39.3 rpm to 32.3 rpm.
+| capture | strokes | clamp fires | biggest lift |
+|---|---|---|---|
+| 20 pulls | 20 either way | 2064 → 1981 of 3044 | 39.3 → 32.3 rpm |
+| 10 pulls | 9 either way (the merge defect is untouched) | 1138 → 1141 of 1680 | 37.9 → 36.0 rpm |
+| block 3, 20 counted pulls | 20 either way | 2073 → 2003 of 3051 | 33.2 → 29.9 rpm |
+
+Split by wheel speed, the cut lands where this section's complaint was: 1088 → 983 lifted edges
+and 39.3 → 32.3 rpm in the 150-225 rpm band, 232 → 198 edges and 24.6 → 23.9 rpm above 225. Below
+75 rpm the clamp fires more often than it did (53 → 108 of 138 edges on the 20-pull capture),
+because the exponential excuses `|λ| ω` ≈ 15 rpm/s at 70 rpm where the plateau measures 3.3-4.4
+rpm/s across 12.5-37.5 and 9.2-11.9 at 62.5-75. It is still only cancelling artefacts there: the
+biggest lift under 75 rpm is 7.1 rpm off a single edge, about 141 rpm/s, more than ten times what
+the free flywheel does at that speed. No measured coast is being turned into a hold.
+
+The committed fixtures that pinned the exponential moved, and none of them moved a stroke, a newton
+or a cord bound: two cords one pulse quantum shorter (0.5429 → 0.5193 m, 0.948 → 0.9258 m), the
+shortest counted drive of the metronome capture 0.768 → 0.677 m (still a 30-edge pull, far above
+`MIN_DRIVE_CORD_M`), the broken-cycle replay's published rate 21.9 → 26.3 per minute with its six
+strokes unchanged, and one more answered pulse of the recorded 10 kg rig session allowed to come
+back off pin (16.4 N at 78.6 rpm; the worst reading is still -31.6 N). One scripted fixture had
+to be retuned rather than re-pinned: its release coasted at 250 rpm/s at ~900 rpm, which is
+faster than the 162 rpm/s the table measures at its steepest, so the clamp was right to lift it.
+
+`⬜` Still outstanding after a week of carrying it: the on-device A/B while rowing. Everything
+above is offline replay of captured edges; no one has rowed the machine with the table floor and
+watched `drag`, `speed` and the stroke count next to the exponential. §12 keeps that item open.
+Two known gaps in the floor itself: above ~240 rpm the table is an extrapolation (§12), and the
+50 and 62.5 rpm entries are still the old grid's 6.5 and 9.2 pending the pulley-rig measurement.
 
 **(e) Closed: the curve stream's `N` field was not a force.** `curve_force_` was
 `(P_now − P_prev)/Δt_ms · 1000`, i.e. watts per second. It has been deleted; the stream's `F` field
@@ -398,7 +405,9 @@ with §5.
    matching extrapolation for the deceleration floor:
    `rate = (1/(rpm_end−ω_swirl) − 1/(rpm_start−ω_swirl))/Δt`,
    `rpm_after = rpm / (1 + rate·rpm·Δt)`. Costs one function pair, a retuned `DEFAULT_DRAG` and
-   `DRAG_SENSOR_SCALE`, and the four `CalcLogRate` tests. Fixes (a).
+   `DRAG_SENSOR_SCALE`, and the four `CalcLogRate` tests. Fixes (a). Only the decay shape is left
+   here: the deceleration floor half of this was settled differently, by the measured coast table
+   (§6d).
 2. **Measure window.** Take the rate from the **first ~400 ms of the release** instead of the
    whole release, where the swirl has barely moved. Costs one constant and one rpm/time
    snapshot. Fixes most of (b), and makes (1) much less sensitive to a bad `ω_swirl`.
