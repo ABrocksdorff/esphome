@@ -122,11 +122,11 @@ void RowingMachine::clamp_rpm_() {
   if (this->max_deceleration_ <= 0.0f) {
     return;
   }
-  // The measured rpm cannot fall faster than the drag model allows; max_deceleration_
-  // gives a little rope above that so a short missed pulse is not read as a hard brake.
+  // The measured rpm cannot fall faster than the measured coast-down table (model.md §12) allows;
+  // max_deceleration_ gives a little rope above that so a short missed pulse is not read as a hard brake.
   const float floor_rpm =
-      this->max_deceleration_ *
-      calc_rpm_after_rate(this->last_clamped_rpm_, this->drag_filter_.value(), this->edge_delta_t_ms_);
+      this->max_deceleration_ * (this->last_clamped_rpm_ - calc_coast_rate(this->last_clamped_rpm_, this->drag_scale_) *
+                                                               static_cast<float>(this->edge_delta_t_ms_) / 1000.0f);
   if (this->clamped_rpm_ < floor_rpm) {
     if (this->verbose_) {
       ESP_LOGW(TAG, "rpm %.1f below drag floor %.1f, clamping", this->clamped_rpm_, floor_rpm);

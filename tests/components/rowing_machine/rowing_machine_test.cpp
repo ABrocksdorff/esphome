@@ -48,7 +48,7 @@ TEST(CalcTimePerDistance, SplitsTheDistance) { EXPECT_FLOAT_EQ(calc_time_per_dis
 
 TEST(CalcTimePerDistance, StoppedBoatHasNoSplit) { EXPECT_TRUE(std::isnan(calc_time_per_distance(0.0f, 500.0f))); }
 
-// --- calc_log_rate / calc_rpm_after_rate ---
+// --- calc_log_rate ---
 
 TEST(CalcLogRate, SteadyFlywheelIsZero) { EXPECT_FLOAT_EQ(calc_log_rate(100.0f, 100.0f, 1000), 0.0f); }
 
@@ -61,13 +61,6 @@ TEST(CalcLogRate, RejectsUselessInputs) {
   EXPECT_FLOAT_EQ(calc_log_rate(0.0f, 50.0f, 1000), 0.0f);
   EXPECT_FLOAT_EQ(calc_log_rate(100.0f, 0.0f, 1000), 0.0f);
 }
-
-TEST(CalcRpmAfterRate, ReversesTheLogRate) {
-  const float rate = calc_log_rate(100.0f, 50.0f, 1000);
-  EXPECT_NEAR(calc_rpm_after_rate(100.0f, rate, 1000), 50.0f, 1e-3f);
-}
-
-TEST(CalcRpmAfterRate, NoTimeMeansNoChange) { EXPECT_FLOAT_EQ(calc_rpm_after_rate(100.0f, -0.001f, 0), 100.0f); }
 
 // --- calc_coast_rate ---
 
@@ -761,12 +754,16 @@ TEST(RowingPhase, RpmReadingIsFlooredAtWhatTheDragModelAllows) {
   rower.run_loop(1000);
   EXPECT_NEAR(rower.flywheel_rpm(), 600.0f, 0.01f);
 
-  // A ten times longer pulse is 60 rpm, far below the drag floor for a second of coasting,
-  // so the reading is held at the floor instead of falling that fast.
+  // A ten times longer pulse is 60 rpm, far below the floor a second of coasting allows, so the
+  // reading is held at the floor instead of falling that fast. This pins the floor to the measured
+  // coast-down table - calc_coast_rate at the previous reading, over the edge's own span - and no
+  // longer to an exponential decay fit. 600 rpm sits past the table's 312.5 rpm top, so it also
+  // pins a wheel faster than anything measured to the table's steepest entry.
   rower.feed_pulse(2000, 1000000);
   rower.run_loop(2000);
   EXPECT_NEAR(rower.measured_rpm(), 60.0f, 0.01f);
-  const float floor_rpm = 0.995f * 600.0f * expf(DEFAULT_DRAG * 1000.0f);
+  constexpr float edge_s = 1.0f;  // the second this pulse took to arrive
+  const float floor_rpm = TEST_MAX_DECELERATION * (600.0f - calc_coast_rate(600.0f, DEFAULT_DRAG_SCALE) * edge_s);
   EXPECT_NEAR(rower.flywheel_rpm(), floor_rpm, 0.1f);
 }
 

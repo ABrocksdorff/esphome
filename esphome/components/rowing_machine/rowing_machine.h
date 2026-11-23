@@ -322,11 +322,6 @@ inline float calc_log_rate(float start_rpm, float end_rpm, uint32_t duration_ms)
   return std::log(end_rpm / start_rpm) / static_cast<float>(duration_ms);
 }
 
-/// rpm reached after `duration_ms` at the log rate `rate`.
-inline float calc_rpm_after_rate(float rpm, float rate, uint32_t duration_ms) {
-  return rpm * std::exp(rate * static_cast<float>(duration_ms));
-}
-
 /// Coast-down rate the free flywheel shows at `rpm`, in rpm per second: the measured table
 /// linearly interpolated and scaled by `drag_scale`. A lookup outside the table's span reads
 /// its nearest end rather than extrapolating further.
