@@ -301,11 +301,32 @@ back off pin (16.4 N at 78.6 rpm; the worst reading is still -31.6 N). One scrip
 to be retuned rather than re-pinned: its release coasted at 250 rpm/s at ~900 rpm, which is
 faster than the 162 rpm/s the table measures at its steepest, so the clamp was right to lift it.
 
-`⬜` Still outstanding after a week of carrying it: the on-device A/B while rowing. Everything
-above is offline replay of captured edges; no one has rowed the machine with the table floor and
-watched `drag`, `speed` and the stroke count next to the exponential. §12 keeps that item open.
-Two known gaps in the floor itself: above ~240 rpm the table is an extrapolation (§12), and the
-50 and 62.5 rpm entries are still the old grid's 6.5 and 9.2 pending the pulley-rig measurement.
+**Closed: the on-device A/B while rowing.** Someone rowed the machine both ways on one capture
+(`ab-5aa71dbb1.RAW.jsonl`: run A with the table floor, run B with `max_deceleration 0`), and the
+only clean effect the clamp has while rowing is the one the offline replay predicted — it lengthens
+the measured cycle, and that lengthening is what makes the published **stroke rate** read true.
+Counting the recorder's own stroke-count rises gives the rowed cadence; comparing it to the
+published `schlagzahl` over each run:
+
+| run | rowed cadence (median gap) | true spm | published `schlagzahl` median | published − true |
+|---|---|---|---|---|
+| A, floor ON | 3.25 s | 18.5 | 18.0 | **−2.6 %** |
+| B, floor OFF | 3.02 s | 19.9 | 25.4 | **+27.7 %** |
+
+With the floor the reported rate sits a couple of percent off a person rowing to it; without it the
+same effort reports about 28 % too fast. Stroke count is unaffected either way — **20/20 in both
+runs** — so the floor is not adding or dropping strokes, it is keeping the rate honest. `kraft`,
+`zugleistung` and `drivelength` are read off raw rpm and edge counts, so the clamp provably cannot
+move them; the force/power gaps between the runs are effort, not the clamp. Speed, cube-power and
+`drag` do not separate cleanly at this sample size (confounded by the run-to-run effort). Full
+write-up: `specs/rowing-machine/ab-rig-analysis-2026-11-23.md`. This is now held in firmware by the
+host test `TheDragFloorIsWhatMakesTheStrokeRateReadTrue`: replay the run-B edges both ways and the
+default (floor on) must stay within 10 % of the cadence the raw edges imply, while floor-off
+overshoots by over 20 %.
+
+Two gaps in the floor are still open, unchanged by this A/B: above ~240 rpm the table is an
+extrapolation (§12), and the 50 and 62.5 rpm entries are still the old grid's 6.5 and 9.2 pending a
+pulley-rig measurement that separates the coast from the engaged-cord torque.
 
 **(e) Closed: the curve stream's `N` field was not a force.** `curve_force_` was
 `(P_now − P_prev)/Δt_ms · 1000`, i.e. watts per second. It has been deleted; the stream's `F` field
