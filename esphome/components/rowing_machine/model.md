@@ -522,7 +522,9 @@ for how hard the stroke was, and the earlier drift was the rower, not the machin
 The deceleration clamp is active during every release. The log shows 108 warnings in this session,
 for example `rpm 105.6 below drag floor 106.6, clamping`. The stream carries the raw value so the
 measurements above are clean, but the speed and power the firmware reports during a release are
-lifted by the clamp. A/B test of the clamp during rowing is still outstanding.
+lifted by the clamp. The on-device clamp A/B while rowing is now closed (the closed item earlier in this
+file): with the floor on, the published stroke rate lands within a few percent of the rowed cadence; the
+stroke-counting envelope that A/B settled is set out below.
 
 ### Five coasts end to end (2026-11-23 capture)
 
@@ -548,6 +550,26 @@ rpm band:
   spreads are in `drag-table-fit.md` in the rowing-machine spec folder.
 - The table keeps 6.5 at 50 rpm and 9.2 at 62.5 although this fit says 5.5 and 8.3: the recorded rig sessions
   in the tests are pinned to captures taken with those entries, and re-pinning them is a separate call.
+
+### 12.1 Where stroke counting is trustworthy (2026-11-23 margins)
+
+A drive is only counted as a stroke if it lifts the wheel by at least `max(15 rpm, 0.10 × the lowest
+filtered rpm before it)`. Measuring that margin (`rise / required`) on every drive of each capture we
+hold with a known pull count, read straight off the component's own peak/trough:
+
+| session (clamp ON unless noted) | pulls | strokes credited | trough rpm | peak rpm | worst margin ratio |
+|---|---|---|---|---|---|
+| 20-pull | 20 | 20 | 3–147 | 193–253 | 3.05 |
+| block3 20-pull | 20 | 20 | 23–144 | 161–243 | 1.09 |
+| abA | 20 | 20 | 36–152 | 165–247 | 1.07 |
+
+Counting is **high-certainty while the wheel trough between strokes stays below about 150 rpm** — the
+band every normal, average-power session lives in (~17–19 strokes/min, troughs under ~150 rpm). There the
+flat 15 rpm floor governs, real pulls rise 16–134 rpm, and every recorded session counted its full pull
+count. The tightest real pulls still cleared by ~7 % (rise ~16 rpm at a ~147 rpm trough), so the headroom
+there is real but thin. Above a ~165 rpm trough the `10 %` floor takes over and a drive must lift a wheel
+that is already spinning fast; full pulls that cannot are dropped. That only happens at all-out sprint
+speed or with the deceleration floor off — a known, accepted limitation; see `merge-defect-2026-11-23.md`.
 
 ## 13. The drive side is not free (luggage-scale probe, pulley attempt)
 
