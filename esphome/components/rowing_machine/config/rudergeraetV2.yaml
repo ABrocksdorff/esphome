@@ -450,8 +450,8 @@ display:
           it.printf(0, 39, id(font_ui_small), "Meter");
           break;
         case ${page_watt}:
-          //watt
-          it.printf(0, -6, id(font_ui_big), "%d", (int) id(power_out).state);
+          //zugleistung
+          it.printf(0, -6, id(font_ui_big), "%d", (int) id(handle_power_out).state);
           it.printf(0, 39, id(font_ui_small), "Watt");
           break;
         case ${page_time}: {
