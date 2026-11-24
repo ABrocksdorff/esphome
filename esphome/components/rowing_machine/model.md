@@ -317,9 +317,20 @@ With the floor the reported rate sits a couple of percent off a person rowing to
 same effort reports about 28 % too fast. The floor is also what keeps a stroke from being **missed**:
 run A counts 20/20, but run B without the floor counts only **19/20** — one full pull fails the lift
 gate on a wheel the missing floor leaves spinning fast (troughs 210–240 rpm). So the floor is not just
-keeping the rate honest, without it the machine also loses a stroke. `kraft`,
-`zugleistung` and `drivelength` are read off raw rpm and edge counts, so the clamp provably cannot
-move them; the force/power gaps between the runs are effort, not the clamp. Speed, cube-power and
+keeping the rate honest, without it the machine also loses a stroke. The per-pulse `kraft` newtons
+and `drivelength` are read off raw rpm and edge counts, so the clamp cannot move *those*; `zugleistung`
+as published **was** clamp-dependent through a second path, measured 2026-11-24
+(`specs/rowing-machine/zugleistung-clamp-invariance.md`, CPP-ZUGLEISTUNG-001): `remember_rpm_`'s negated
+marker let the clamp decide which pulses earned a newton at all, because above ~140 rpm at sixteen
+magnets the force ring cannot span the 700 ms window and falls back to the oldest - flagged - entry.
+At the shipped floor a median 52 % of a drive's pulses produced no newton, so the published watts sat
+at 0.44× (0.29-0.76) their own clamp-free value and the A/B watts gap was mostly that, not effort
+(+230 W guard vs +14 W effort vs +10 W window, sign 11/11).
+**Closed the same day (CPP-FORCERING-001):** the fallback now subtracts the raw reading the ring holds
+(§15), so on the same capture the pulses earning none fell to ~1 % and the watts to 0.94× of the
+clamp-free value (0.97× at 200-250 rpm). One clamp path into the published watt remains, and it is the
+small one: the joule total is summed over a phase window and a denominator that ride the clamped and
+filtered trend, worth 0.78-1.03× at matched drives. Speed, cube-power and
 `drag` do not separate cleanly at this sample size (confounded by the run-to-run effort). Full
 write-up: `specs/rowing-machine/ab-rig-analysis-2026-11-23.md`. This is now held in firmware by the
 host test `TheDragFloorIsWhatMakesTheStrokeRateReadTrue`: replay the run-B edges both ways and the
@@ -737,11 +748,37 @@ rather than inferred from the neighbouring edge, because the window is also refi
 stop, and above 321 rpm it never holds a pulse 700 ms old at all: the oldest entry there is then the
 reference, with no neighbour in the ring to infer from (`RowingForce.AWindowStillRefillingMeasuresNoNewtons`).
 
-A third refusal rides on the sign of the ring entry's rpm: a reading the deceleration floor lifted
-was itself impossible - a missed flywheel edge reads a five-times-slowed wheel - and it may never
-serve as the subtraction's reference, because subtracting from an artefact invents acceleration the
-wheel never had. (`RowingForce.OneMissedEdgeDoesNotMoveTheStrokePeak`: the pulse after a miss lands
-on the pre-miss reference instead of the artefact, and the stroke peak does not notice the miss.)
+A third rule rides on the sign of the ring entry's rpm: a reading the deceleration floor lifted was
+itself impossible as a *speed* - a missed flywheel edge reads a five-times-slowed wheel - and such an
+entry may never be the subtraction's reference when the scan finds one that is old enough, because
+subtracting from an artefact invents acceleration the wheel never had.
+(`RowingForce.OneMissedEdgeDoesNotMoveTheStrokePeak`: the pulse after a miss lands on the pre-miss
+reference instead of the artefact, and the stroke peak does not notice the miss.)
+
+In the fallback - the oldest stored pulse, which is the only reference there is once sixteen pulses
+span less than 700 ms, above ~321 rpm at four magnets and above ~140 rpm at sixteen - that refusal
+went too far, and it was separated out on 2026-11-24 (`CPP-FORCERING-001`). The flag says the speed
+the clamp substituted was fiction; the pulse still happened and the ring still holds its raw reading
+and the interval it was measured over. Refusing the entry outright meant that at the shipped floor a
+median 52 % of a drive's pulses got no rate, no newton and no work, while still sitting in the
+denominator: published `zugleistung` read 0.43× a force-model-free reference where the same estimator
+with an un-flagged reference reads 0.94-0.97×
+(`specs/rowing-machine/zugleistung-clamp-invariance.md`). So the fallback now subtracts the raw
+reading the ring already holds, and the interval ceiling above is what decides whether that reading
+is too coarse. The scan still steps past a flagged entry, and `sizeof(RpmEdge)` is still 12 bytes.
+
+The hazard that came with it - a missed edge carries the same flag, so the fallback can now lean on
+one - was measured, not assumed. The device logs the raw rpm and the floor it fell under for every
+clamp firing, so the two kinds are separable by that ratio, and in the A/B capture none of the 496
+drive pulses whose reference was a flagged fallback was missed-edge-shaped: all 2011 firings were
+close calls, the worst reading 84 % of its floor and the median 95 % of it. In the two rig blocks,
+where 38/220 and 33/349 firings *are* missed-edge-shaped, a flagged fallback is the reference for 0
+and 31 drive pulses, so one pulse in the whole capture subtracts
+across a missed edge, and its newton (113 N against the 98 N the mass holds) is inside the force bias
+that block already carries (§14/§16). Re-measure the ratio before adding any further guard, and
+`RowingForce.TheFloorDoesNotChooseWhichPulsesEarnANewton` pins the landed rule: sixteen magnets at
+250 rpm with a floor-lifted wobble every fourth pulse, and every pulse both the floored and the
+floorless machine calls a drive must read the same newtons.
 
 0.0 in `"F"` and in `kraft` means there was no honest rate for that pulse, not that the pull let go.
 A drive whose pulses are all guarded publishes 0.0 N, and a curve that dips to 0 in the middle of a
@@ -762,6 +799,15 @@ Handle power is that same force times the cord speed, `v_c = r_s · 2π rpm/60`.
 rpm are both means over the interval that produced them - and `handle_power` publishes that joule
 total divided by the drive's own length. It is a mean over the drive, not the watts at the pulse
 that closed it, and the pulses the guard found no rate for sit in the denominator as zero work.
+The deceleration clamp no longer reaches that numerator: since `CPP-FORCERING-001` the fallback
+reference is the raw reading of the oldest stored pulse even when the floor lifted that pulse, so
+which pulses earn a newton is the same with the floor on and off (measured on the A/B capture: the
+share of drive pulses earning none fell from a median 52 % to ~1 %, and run A's joule total from
+0.43× to 0.94× a force-model-free reference, 0.97× at drive peaks of 200-250 rpm). What is still
+clamp-fed is the window itself: the phase machine rides the clamped and filtered trend, so which
+pulses are summed and what the drive's own `close_ms - drive_in_ms_` denominator is both move with
+`max_deceleration` - worth 0.78-1.03× of the watts at matched drives, against the factor 2.3 the
+numerator used to be (`specs/rowing-machine/zugleistung-clamp-invariance.md`).
 
 That is the second, independent witness on `power_magic`: the cube law is what the flywheel pays the
 water, `F · v_c` is what the hand puts in. They part company through a drive, where the wheel is

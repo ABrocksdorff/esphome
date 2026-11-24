@@ -359,6 +359,7 @@ class RowingProbe : public RowingMachine {
   uint32_t stroke_count() const { return this->total_strokes_; }
   float flywheel_rpm() const { return this->avg_rpm_; }
   float measured_rpm() const { return this->raw_rpm_; }
+  float floored_rpm() const { return this->clamped_rpm_; }
   float newtons() const { return this->handle_force_; }
   float newtons_peak() const { return this->handle_force_peak_; }
   float wheel_inertia() const { return this->inertia_; }
@@ -1024,6 +1025,57 @@ TEST(RowingForce, TheDecelerationClampDoesNotLiftIt) {
   EXPECT_LT(free.newtons(), 0.0f);
   EXPECT_FLOAT_EQ(free.newtons(), clamped.newtons());
   EXPECT_EQ(stream_value(free_curve.get_state(), R"("F":)"), stream_value(clamped_curve.get_state(), R"("F":)"));
+}
+
+TEST(RowingForce, TheFloorDoesNotChooseWhichPulsesEarnANewton) {
+  // A rowing wheel at 16 magnets: sixteen stored pulses span 240 ms, under the 700 ms the force rate
+  // wants, so the reference is always the oldest one. A wobble the drag floor lifts puts that oldest
+  // entry in the flagged state fifteen pulses later, and the pulse landing on it used to earn no
+  // newton at all - 52 % of a clamp-ON drive on the machine, none with the floor off (§15). Same
+  // widths both ways now, because the reference is the raw reading either way.
+  static constexpr uint32_t WIDTHS_US[]{
+      93750u, 93750u, 93750u, 93750u, 93750u, 90000u, 80000u, 70000u, 60000u, 50000u, 40000u,
+      32000u, 26000u, 21000u, 18000u, 16000u, 15000u, 15000u, 15000u, 30000u, 15000u, 15000u,
+      15000u, 30000u, 15000u, 15000u, 15000u, 30000u, 15000u, 15000u, 15000u, 30000u, 15000u,
+      15000u, 15000u, 30000u, 15000u, 15000u, 15000u, 30000u, 15000u, 15000u, 15000u, 30000u,
+  };
+  RowingProbe free_rower(16, TEST_FILTER_US, TEST_TIMEOUT_US, 0.0f);
+  RowingProbe floored_rower(16);
+  constexpr size_t pulses = sizeof(WIDTHS_US) / sizeof(WIDTHS_US[0]);
+  std::array<float, pulses> forces[2]{};
+  std::array<bool, pulses> driving[2]{};
+  bool floor_lifted = false;
+  for (size_t run = 0; run < 2; run++) {
+    RowingProbe &rower = run == 0 ? free_rower : floored_rower;
+    uint32_t now_ms = 1000;
+    for (size_t pulse = 0; pulse < pulses; pulse++) {
+      driving[run][pulse] = rower.in_drive_phase();  // the phase the force is computed in
+      rower.feed_pulse(now_ms, WIDTHS_US[pulse]);
+      rower.run_loop(now_ms);
+      forces[run][pulse] = rower.newtons();
+      if (run == 1 && rower.floored_rpm() > 1.5f * rower.measured_rpm()) {
+        floor_lifted = true;  // the floor read a 125 rpm wobble as an impossible wheel
+      }
+      now_ms += WIDTHS_US[pulse] / MICROSECONDS_PER_MILLISECOND;
+    }
+  }
+  // Which pulses belong to a drive does move with the floor - the phase machine rides the filtered
+  // rpm, and that is its own path, pinned elsewhere. What must not move is the newton of a pulse
+  // both machines call a drive.
+  size_t both = 0, differs = 0;
+  for (size_t pulse = 0; pulse < pulses; pulse++) {
+    if (!driving[0][pulse] || !driving[1][pulse]) {
+      continue;
+    }
+    both++;
+    differs += forces[0][pulse] != forces[1][pulse];
+  }
+  std::printf("16 magnets at 250 rpm with a floor-lifted wobble every fourth pulse: %zu of %zu pulses are a "
+              "drive both ways, %zu of them disagree on newtons\n",
+              both, pulses, differs);
+  EXPECT_TRUE(floor_lifted);
+  EXPECT_GE(both, 20u);  // the fixture held a drive across the wobbles
+  EXPECT_EQ(differs, 0u) << "the deceleration floor decided which pulses earn a newton";
 }
 
 // --- the pulley rig: the force everyone is measured against --------------------------------------

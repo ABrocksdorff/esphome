@@ -467,9 +467,14 @@ float RowingMachine::windowed_rpm_rate_(uint32_t edge_us, float rpm) const {
     }
   }
   const RpmEdge &reference = this->rpm_window_slot_(reference_back);
-  if (reference.rpm < 0.0f) {
-    return NAN;  // nothing but artifacts behind us: no rate, no newtons
-  }
+  // Only the fallback can land on a flagged entry, the scan above steps past them. A flagged entry is
+  // still a pulse and its magnitude is still the raw reading; refusing it outright cost 52 % of a
+  // clamp-ON drive's pulses their newton, because above ~140 rpm at 16 magnets the sixteen stored
+  // pulses cannot reach 700 ms apart and the reference is always the fallback (model.md §15).
+  // ponytail: a missed edge carries the same flag and the ring cannot tell the two apart. Measured on
+  // the 2026-11-23 capture: none of the 496 flagged fallback references was missed-edge-shaped - the
+  // worst of the 2011 firings read 84 % of the floor it missed - so no extra guard is paid for here.
+  const float reference_rpm = reference.rpm < 0.0f ? -reference.rpm : reference.rpm;
   const uint32_t span_us = edge_us - reference.edge_us;
   // A pulse's rpm is the mean over the interval that produced it, so subtracting that mean is only
   // honest across a span as wide as the interval it was taken over: at the catch the reference is
@@ -484,7 +489,7 @@ float RowingMachine::windowed_rpm_rate_(uint32_t edge_us, float rpm) const {
   }
   // Nothing old enough: measure across the widest span there is, rather than inventing a rate from
   // one pulse or reading the last one back as zero.
-  return (rpm - reference.rpm) * 1e6f / static_cast<float>(span_us);
+  return (rpm - reference_rpm) * 1e6f / static_cast<float>(span_us);
 }
 
 void RowingMachine::update_handle_force_() {
