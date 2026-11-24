@@ -225,7 +225,6 @@ sensor:
         name: "Arbeit"
         id: work_out
         unit_of_measurement: "Wh"
-        accuracy_decimals: 1
 
     strokes:
         name: "Schlaege"

@@ -84,7 +84,7 @@ CONFIG_SCHEMA = cv.Schema(
         ),
         cv.Optional(CONF_WORK): sensor.sensor_schema(
             unit_of_measurement=UNIT_WATT_HOURS,
-            accuracy_decimals=1,
+            accuracy_decimals=2,
             device_class=DEVICE_CLASS_ENERGY,
             state_class=STATE_CLASS_TOTAL_INCREASING,
         ),
