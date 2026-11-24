@@ -25,7 +25,6 @@ DOMAIN = "rowing_machine"
 
 CONF_MAGNETS = "magnets"
 CONF_SPEED_MAGIC = "speed_magic"
-CONF_POWER_MAGIC = "power_magic"
 CONF_MAX_DECELERATION = "max_deceleration"
 CONF_INERTIA = "inertia"
 CONF_PARASITIC_TORQUE = "parasitic_torque"
@@ -36,7 +35,6 @@ CONF_ROWING_MACHINE_ID = "rowing_machine_id"
 
 # Paddle wheel travel per flywheel revolution, metres: 0.55 m diameter * pi.
 DEFAULT_SPEED_MAGIC = round(math.pi * 0.55, 6)
-DEFAULT_POWER_MAGIC = 2.8
 DEFAULT_MAX_DECELERATION = 0.995
 # Drive force model, measured on the machine (model.md §15): flywheel inertia including the
 # water it drags along, the band and cord path torque, the drum groove radius the cord rides in.
@@ -90,9 +88,6 @@ CONFIG_SCHEMA = cv.All(
                     CONF_SPEED_MAGIC, default=DEFAULT_SPEED_MAGIC
                 ): cv.float_range(min=1.0, max=3.0),
                 cv.Optional(
-                    CONF_POWER_MAGIC, default=DEFAULT_POWER_MAGIC
-                ): cv.float_range(min=1.0, max=5.0),
-                cv.Optional(
                     CONF_MAX_DECELERATION, default=DEFAULT_MAX_DECELERATION
                 ): cv.float_range(min=0.0, max=1.0),
                 cv.Optional(CONF_INERTIA, default=DEFAULT_INERTIA): cv.float_range(
@@ -123,7 +118,6 @@ async def to_code(config: ConfigType) -> None:
         config[CONF_TIMEOUT],
         config[CONF_MAGNETS],
         config[CONF_SPEED_MAGIC],
-        config[CONF_POWER_MAGIC],
         config[CONF_MAX_DECELERATION],
     )
     await cg.register_component(var, config)

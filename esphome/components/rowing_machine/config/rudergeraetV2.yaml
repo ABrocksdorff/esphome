@@ -119,13 +119,6 @@ sensor:
         }
 
   - platform: mqtt_subscribe
-    id: mqtt_power_magic
-    topic: ${device_name}/set/power_magic
-    on_value:
-      lambda: |-
-        id(my_rower).set_power_magic(x);
-
-  - platform: mqtt_subscribe
     id: mqtt_speed_magic
     topic: ${device_name}/set/speed_magic
     on_value:
@@ -268,12 +261,6 @@ sensor:
       id: strokes_out
       accuracy_decimals: 1
       unit_of_measurement: spm
-
-    power:
-      name: "Leistung"
-      id: power_out
-      unit_of_measurement: "W"
-      accuracy_decimals: 1
 
     force:
       name: "Kraft"

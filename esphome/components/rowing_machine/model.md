@@ -94,45 +94,48 @@ ____ / ____ / ____
 ## 4. Model as implemented today
 
 All numbers are from `rowing_machine.h` / `.cpp`. `rpm` = filtered rpm, `λ` = `drag_filter_`
-value (negative), `m` = `speed_magic_`, `k` = `power_magic_`.
+value (negative), `m` = `speed_magic_`. The `k · v³` watts of (3) were deleted 2026-11-24; the
+machine's only watts are now `Zugleistung`, `F · v_cord` of §15.
 
 ```
 (1)  λ  = ln(rpm_end / rpm_start) / Δt_ms                 [per ms]  ← whole release
 (2)  v   = (m / 60) · rpm · (−1000·λ)^(1/3)               [m/s]
-(3)  P   = k · v³                                          [W]
+(3)  P   = k · v³                                          [W]  ← deleted 2026-11-24, see §15
 (4)  drag sensor = −λ · 1 000 000                          [unitless]
-(5)  distance = ∫v dt,  work = ∫P dt  (trapezoid, Wh)
+(5)  distance = ∫v dt (trapezoid),  work = Σ the drive joules of §15 (Wh)
 ```
 
 `rpm_start` is the filtered rpm at the end of the drive, `rpm_end` the filtered rpm at the end
 of the release, so (1) uses the **whole** release, endpoints only.
 
-Substituting (2) into (3), the speed stage cancels and the reported power is one monomial:
+Substituting (2) into the deleted (3), the speed stage cancels and the power it reported was one
+monomial:
 
 ```
 P = k · (m/60)³ · 1000 · (−λ) · rpm³
 ```
 
-With the defaults (`k = 2.8`, `m = 1.727876`) that is
+With the constants it had then (`k = 2.8`, `m = 1.727876`) that is
 
 ```
 P[W] ≈ 6.688e-5 · (−λ) · rpm³        at λ = −3.0e-4 →  P ≈ 2.01e-5 · rpm³
 v[m/s] ≈ 0.028798 · rpm · (−1000λ)^(1/3)   → at λ = −3.0e-4,  v ≈ 0.01928 · rpm
 ```
 
-| rpm | v (m/s) | split (s/500 m) | P (W) at λ = −3e-4 |
-|-----|---------|-----------------|---------------------|
+| rpm | v (m/s) | split (s/500 m) | P (W) of the deleted (3), at λ = −3e-4 |
+|-----|---------|-----------------|----------------------------------------|
 | 150 | 2.89 | 173 | 68 |
 | 200 | 3.86 | 130 | 161 |
 | 250 | 4.82 | 104 | 313 |
 | 300 | 5.78 | 87 | 542 |
 
-Smoothing on top of this: `speed` and `power` are passed through time-based EMAs with time
-constant `5000 ms` each (`TimedEmaFilter`), i.e. roughly 3–5 stroke cycles. `λ` itself is an
-EMA with `α = 0.3` per stroke (≈ 3–10 strokes of memory).
+Smoothing on top of this: `speed` is passed through a time-based EMA with a time constant of
+`5000 ms`, i.e. roughly 3-5 stroke cycles. `λ` itself is an
+EMA with `α = 0.3` per stroke (≈ 3-10 strokes of memory).
 
 `⬜` Sanity anchor: for a known effort, what does a reference erg say — split, watts, stroke
-rate? ____ / ____ / ____  (this is what `speed_magic` and `power_magic` must be tuned against)
+rate? ____ / ____ / ____  (this is what `speed_magic` must be tuned against; the watts it used to
+tune are §15's)
 
 ---
 
@@ -379,9 +382,11 @@ ____ vs ____.
 **E5 — split calibration (fixes `speed_magic`).** Same effort on this machine and on a reference
 erg or a real boat. `⬜` reference split ____, this machine's split ____, at ____ spm.
 
-**E6 — power calibration (fixes `power_magic`).** `⬜` reference watts ____, this machine's watts
-____ at the same split and rate. Note both numbers at two different rates if you can — if the
-single `k` cannot fit both, the boat law needs the linear term (§9, option 3).
+**E6 — closed by deletion (2026-11-24).** This identified the `k` of the `k · v³` watts, and those watts
+are gone: against a force-model-free reference they sat at 0.07-0.17× in every rpm band and never
+converged, the constant being unanchored so the cube cannot catch up at any speed
+(`specs/rowing-machine/leistung-vs-zugleistung-2026-11-24.md`). The watts anchor is now the pulley rig's
+known force times cord speed (§15-§16).
 
 ---
 
@@ -445,8 +450,9 @@ with §5.
 2. **Measure window.** Take the rate from the **first ~400 ms of the release** instead of the
    whole release, where the swirl has barely moved. Costs one constant and one rpm/time
    snapshot. Fixes most of (b), and makes (1) much less sensitive to a bad `ω_swirl`.
-3. **Boat law.** `P = a v + b₂ v² + c₂ v³` instead of `k v³` — only if E6 cannot fit one `k` at
-   two stroke rates. Costs two more calibration constants; skip until E6 says otherwise.
+ 3. **Boat law.** `P = a v + b₂ v² + c₂ v³` instead of `k v³` — dead with the `k v³` watts E6 was to
+    tune (E6 closed by deletion, 2026-11-24). Option 4 is the route that was taken instead.
+
 4. **Inertia path / real force curve.** With `I_p` from E3 and `c` from E1, the drive phase gives
    the real handle force directly: `F(t) = (I_p dω_p/dt + c(ω_p−ω_w)²)/r_s`, and the honest
    cycle power `⟨τ_d ω_p⟩`. Costs `I_p`, `r_s`, `ω_swirl` as new inputs and a drive-phase
@@ -462,16 +468,15 @@ with §5.
 | constant | value | units |
 |---|---|---|
 | `DEFAULT_SPEED_MAGIC` | 1.727876 | m per wheel revolution |
-| `DEFAULT_POWER_MAGIC` | 2.8 | W per (m/s)³ |
 | `DEFAULT_MAX_DECELERATION` | 0.995 | rope above the drag floor, 0 disables the clamp |
 | `DEFAULT_DRAG` (λ seed) | −3.0e-4 | ln(rpm) per ms |
 | `DRAG_SPEED_SCALE` | 1000 | inside `(−λ·1000)^(1/3)` |
 | `DRAG_SENSOR_SCALE` | 1e6 | drag sensor = `−λ·1e6` (boot reading 300 — not Concept2's drag factor) |
-| `SPEED_SMOOTHING_MS` / `POWER_SMOOTHING_MS` | 5000 | EMA time constants |
+| `SPEED_SMOOTHING_MS` | 5000 | EMA time constant |
 | `RPM_FILTER_ALPHA` / `DRAG_FILTER_ALPHA` / `DURATION_FILTER_ALPHA` | 0.6 / 0.3 / 0.3 | per pulse / per stroke / per stroke |
 | `CYCLE_RATE_WINDOW_US` / `CYCLE_OPEN_RATE_RPM_S` = `CYCLE_CLOSE_RATE_RPM_S` / `CYCLE_MIN_RISE_RPM` + `CYCLE_MIN_RISE_FRACTION` | 150 ms / 25 / 15 rpm + 10 % | slope hysteresis flipping the phases; no phase minimums any more. The rise is measured from the lowest filtered rpm of the spell, seeded from its first reading that sees a turning wheel |
 | `CURVE_MIN_INTERVAL_MS` | 25 | throttle on the mid-drive stream only: every edge of a 16 magnet wheel up to 150 rpm |
-| schema ranges | speed 1–3, power 1–5, deceleration 0–1, magnets 1–64 | |
+| schema ranges | speed 1–3, deceleration 0–1, magnets 1–64 | |
 
 ---
 
@@ -809,11 +814,12 @@ pulses are summed and what the drive's own `close_ms - drive_in_ms_` denominator
 `max_deceleration` - worth 0.78-1.03× of the watts at matched drives, against the factor 2.3 the
 numerator used to be (`specs/rowing-machine/zugleistung-clamp-invariance.md`).
 
-That is the second, independent witness on `power_magic`: the cube law is what the flywheel pays the
+That was the second, independent witness against the `k · v³` watts, since deleted with its constant:
+the cube law is what the flywheel pays the
 water, `F · v_c` is what the hand puts in. They part company through a drive, where the wheel is
 being spun up, and should close up as a whole-stroke average. `handle_power` sitting persistently
-*above* the cube-law watts at the same rpm says `I_p` or `tau_para` is too high, or the coast table
-too steep; persistently *below* says the force is under-read or the cord is slipping. On the pulley
+*above* the cube-law watts at the same rpm said `I_p` or `tau_para` is too high, or the coast table
+too steep; persistently *below* said the force is under-read or the cord is slipping. On the pulley
 rig of §16 the anchor is 49.7 N at 49-52 rpm, a cord at 0.31 m/s, so 15.6 W at the wheel's fastest
 pulse; over a whole drive the six-pull replay prints 7.8-10.1 W, the difference being the slow start
 and the guarded pulses of §15.

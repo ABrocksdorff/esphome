@@ -32,7 +32,8 @@ static constexpr uint32_t MICROSECONDS_PER_MILLISECOND = 1000;
 static constexpr uint32_t MICROSECONDS_PER_MINUTE = 60000000;
 static constexpr uint32_t MILLISECONDS_PER_SECOND = 1000;
 static constexpr uint32_t MILLISECONDS_PER_MINUTE = 60000;
-static constexpr uint32_t MILLISECONDS_PER_HOUR = 3600000;
+// The handle work of the drives is summed in joules; the `work` sensor reports watt hours.
+static constexpr float JOULES_PER_WATT_HOUR = 3600.0f;
 // The firmware floors both periods at a millisecond; __init__.py rejects less outright.
 static constexpr uint32_t MIN_FILTER_US = MICROSECONDS_PER_MILLISECOND;
 static constexpr uint32_t MIN_TIMEOUT_US = MICROSECONDS_PER_MILLISECOND;
@@ -41,8 +42,6 @@ static constexpr uint8_t MAX_MAGNETS = 64;  // the schema limit in __init__.py
 // The runtime setters clamp to the bounds cv.float_range validates in __init__.py.
 static constexpr float MIN_SPEED_MAGIC = 1.0f;
 static constexpr float MAX_SPEED_MAGIC = 3.0f;
-static constexpr float MIN_POWER_MAGIC = 1.0f;
-static constexpr float MAX_POWER_MAGIC = 5.0f;
 static constexpr float MIN_DECELERATION = 0.0f;
 static constexpr float MAX_DECELERATION = 1.0f;
 // The drive force model (model.md §15). Measured on the machine to about a tenth; the runtime
@@ -153,7 +152,6 @@ static constexpr float DURATION_FILTER_ALPHA = 0.3f;
 // Time constants of the live readings, in milliseconds. A drive and the release that
 // follows it swing the flywheel, so the reading is smoothed over about one stroke cycle.
 static constexpr uint32_t SPEED_SMOOTHING_MS = 5000;
-static constexpr uint32_t POWER_SMOOTHING_MS = 5000;
 // The force's rpm rate is taken across at least this much time (700 ms) rather than across two
 // consecutive pulses. Each pulse's rpm is the average over the interval that produced it, so two
 // pulses divide a change that took the earlier, longer interval by the new shorter one: an
@@ -297,14 +295,6 @@ inline float calc_speed(float rpm, float speed_magic, float drag) {
   return (speed_magic / 60.0f) * rpm * std::cbrt(-drag * DRAG_SPEED_SCALE);
 }
 
-/// Power in W to move the boat at `speed`.
-inline float calc_power(float speed, float power_magic) {
-  if (speed <= 0.0f) {
-    return 0.0f;
-  }
-  return speed * speed * speed * power_magic;
-}
-
 /// Seconds to cover `distance` metres at `speed`; NAN when the boat is stopped.
 inline float calc_time_per_distance(float speed, float distance) {
   if (speed <= 0.0f) {
@@ -412,13 +402,11 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   /// followed; with more, a pulse can fall wholly inside one of them, so the rpm reading is
   /// filtered. `speed_magic` stays the metres per flywheel revolution it is configured as;
   /// `calc_speed` converts it to metres per second per rpm.
-  RowingMachine(uint32_t filter_us, uint32_t timeout_us, uint8_t magnets, float speed_magic, float power_magic,
-                float max_deceleration)
+  RowingMachine(uint32_t filter_us, uint32_t timeout_us, uint8_t magnets, float speed_magic, float max_deceleration)
       : filter_us_(std::max(MIN_FILTER_US, filter_us)),
         timeout_us_(std::max(MIN_TIMEOUT_US, timeout_us)),
         magnets_(std::min(std::max(magnets, MIN_MAGNETS), MAX_MAGNETS)),
         speed_magic_(speed_magic),
-        power_magic_(power_magic),
         max_deceleration_(max_deceleration),
         filter_rpm_(magnets_ > MIN_MAGNETS) {}
 
@@ -438,9 +426,6 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   /// factor that was in force when they were taken.
   void set_speed_magic(float speed_magic) {
     this->speed_magic_ = std::clamp(speed_magic, MIN_SPEED_MAGIC, MAX_SPEED_MAGIC);
-  }
-  void set_power_magic(float power_magic) {
-    this->power_magic_ = std::clamp(power_magic, MIN_POWER_MAGIC, MAX_POWER_MAGIC);
   }
   /// Out-of-range values are clamped; 0 disables the deceleration clamp.
   void set_max_deceleration(float max_deceleration) {
@@ -468,7 +453,6 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
 #ifdef USE_SENSOR
   void set_speed_sensor(sensor::Sensor *sensor) { this->speed_out_ = sensor; }
   void set_split_sensor(sensor::Sensor *sensor) { this->split_out_ = sensor; }
-  void set_power_sensor(sensor::Sensor *sensor) { this->power_out_ = sensor; }
   void set_force_sensor(sensor::Sensor *sensor) { this->force_out_ = sensor; }
   void set_handle_power_sensor(sensor::Sensor *sensor) { this->handle_power_out_ = sensor; }
   void set_distance_sensor(sensor::Sensor *sensor) { this->distance_out_ = sensor; }
@@ -547,7 +531,6 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   /// such a pulse spans the quiet stretch beside it, so it carries no speed worth smoothing,
   /// and the readings start again with the first pulse that does.
   void update_speed_raw_(float speed, uint32_t now_ms, bool smooth);
-  void update_power_raw_(float power, uint32_t now_ms, bool smooth);
   /// Recompute the handle force from the pulse being processed, and keep the drive's peak force
   /// for the sensor. A pulse with no trustworthy rpm rate carries no newtons.
   void update_handle_force_();
@@ -589,7 +572,6 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
 
   void publish_all_();
   void publish_speed_();
-  void publish_power_();
   void publish_force_();
   void publish_integrals_();
   void publish_totals_();
@@ -607,7 +589,6 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   const uint32_t timeout_us_;
   const uint8_t magnets_;
   float speed_magic_;
-  float power_magic_;
   float max_deceleration_;  // 0 turns the deceleration clamp off
   float inertia_{DEFAULT_INERTIA};
   float parasitic_torque_{DEFAULT_PARASITIC_TORQUE};
@@ -682,20 +663,17 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   EmaFilter rpm_filter_{RPM_FILTER_ALPHA};
   EmaFilter drag_filter_{DRAG_FILTER_ALPHA};
   TimedEmaFilter speed_filter_{SPEED_SMOOTHING_MS};
-  TimedEmaFilter power_filter_{POWER_SMOOTHING_MS};
   EmaFilter drive_length_filter_{DURATION_FILTER_ALPHA};
   EmaFilter release_length_filter_{DURATION_FILTER_ALPHA};
   float speed_raw_{0.0f};
-  float power_raw_{0.0f};
-  float last_power_raw_{0.0f};
   float handle_force_{0.0f};       // newtons for the pulse being processed
   float handle_force_peak_{0.0f};  // the largest of those over the drive phase in progress
-  // Handle work in joules over the drive in progress, and the watts that drive averaged over its
-  // own length once it closes.
+  // Handle work in joules over the drive in progress, the watts that drive averaged over its own
+  // length once it closes, and the session total the `work` sensor reports in watt hours.
   float drive_work_j_{0.0f};
   float handle_power_{0.0f};
+  float total_work_j_{0.0f};
   TrapezoidIntegrator distance_integrator_{1.0f / MILLISECONDS_PER_SECOND};
-  TrapezoidIntegrator work_integrator_{1.0f / MILLISECONDS_PER_HOUR};
 
   // session
   uint32_t total_time_ms_{0};
@@ -722,7 +700,6 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
 #ifdef USE_SENSOR
   sensor::Sensor *speed_out_{nullptr};
   sensor::Sensor *split_out_{nullptr};
-  sensor::Sensor *power_out_{nullptr};
   sensor::Sensor *force_out_{nullptr};
   sensor::Sensor *handle_power_out_{nullptr};
   sensor::Sensor *distance_out_{nullptr};

@@ -114,7 +114,6 @@ void RowingMachine::handle_edge_(const EdgeSample &edge, uint32_t pulse) {
   this->last_tick_ms_ = this->tick_ms_;
   this->last_avg_rpm_ = this->avg_rpm_;
   this->last_clamped_rpm_ = this->clamped_rpm_;
-  this->last_power_raw_ = this->power_raw_;
   this->last_total_pulses_ = this->total_pulses_at_edge_;
 }
 
@@ -200,11 +199,10 @@ void RowingMachine::handle_stopped_() {
   this->has_valid_stroke_ = false;
   this->stroke_pending_ = false;
   // A gap longer than the timeout is read as a full stop, so the readings of the spell that
-  // just ended are history: a stale filtered rpm, speed or power would lift the first strokes
+  // just ended are history: a stale filtered rpm or speed would lift the first strokes
   // of the next one. The stroke lengths are kept, as they describe the last completed stroke.
   this->rpm_filter_.reset();
   this->speed_filter_.reset();
-  this->power_filter_.reset();
   this->handle_force_ = 0.0f;
   this->handle_force_peak_ = 0.0f;
   this->drive_work_j_ = 0.0f;
@@ -224,7 +222,6 @@ void RowingMachine::handle_stopped_() {
   this->set_drive_phase_(false);
   this->set_release_phase_(false);
   this->publish_speed_();
-  this->publish_power_();
   this->publish_force_();
   this->publish_totals_();
   this->publish_integrals_();
@@ -290,6 +287,9 @@ void RowingMachine::handle_drive_phase_() {
     if (lifted) {
       if (counts) {
         this->drive_length_filter_.apply(static_cast<float>(duration_ms));
+        // The session's watt hours are the sum of the drives' own joules: the same work the
+        // handle watts above are the mean of.
+        this->total_work_j_ += this->drive_work_j_;
         // The drive's mean handle watts: what its engaged cord carried, over the whole drive length
         // including the pulses the force guard found no honest rate for.
         this->handle_power_ =
@@ -382,15 +382,6 @@ void RowingMachine::update_speed_raw_(float speed, uint32_t now_ms, bool smooth)
     this->speed_filter_.apply(speed, now_ms);
   }
   this->distance_integrator_.update(speed, now_ms);
-  this->update_power_raw_(calc_power(speed, this->power_magic_), now_ms, smooth);
-}
-
-void RowingMachine::update_power_raw_(float power, uint32_t now_ms, bool smooth) {
-  this->power_raw_ = power;
-  if (smooth) {
-    this->power_filter_.apply(power, now_ms);
-  }
-  this->work_integrator_.update(power, now_ms);
 }
 
 void RowingMachine::remember_rpm_(uint32_t edge_us, uint32_t period_us, float rpm) {
@@ -556,7 +547,6 @@ void RowingMachine::publish_all_() {
   this->publish_totals_();
   this->publish_speed_();
   this->publish_integrals_();
-  this->publish_power_();
   this->publish_force_();
   this->publish_stroke_stats_();
 }
@@ -572,14 +562,6 @@ void RowingMachine::publish_speed_() {
     // the last rowing pace.
     const float split = calc_time_per_distance(speed, SPLIT_DISTANCE_M);
     this->split_out_->publish_state(std::isnan(split) ? 0.0f : split);
-  }
-#endif
-}
-
-void RowingMachine::publish_power_() {
-#ifdef USE_SENSOR
-  if (this->power_out_ != nullptr) {
-    this->power_out_->publish_state(this->power_raw_ > 0.0f ? this->power_filter_.value() : 0.0f);
   }
 #endif
 }
@@ -604,7 +586,7 @@ void RowingMachine::publish_integrals_() {
     this->distance_out_->publish_state(this->distance_integrator_.result());
   }
   if (this->work_out_ != nullptr) {
-    this->work_out_->publish_state(this->work_integrator_.result());
+    this->work_out_->publish_state(this->total_work_j_ / JOULES_PER_WATT_HOUR);
   }
 #endif
 }
@@ -687,9 +669,6 @@ void RowingMachine::publish_initial_states_() {
   if (this->split_out_ != nullptr) {
     this->split_out_->publish_state(0.0f);
   }
-  if (this->power_out_ != nullptr) {
-    this->power_out_->publish_state(0.0f);
-  }
   if (this->force_out_ != nullptr) {
     this->force_out_->publish_state(0.0f);
   }
@@ -721,7 +700,6 @@ void RowingMachine::reset() {
   this->next_target_m_ = SPLIT_DISTANCE_M;
   this->rpm_filter_.reset();
   this->speed_filter_.reset();
-  this->power_filter_.reset();
   this->handle_force_ = 0.0f;
   this->handle_force_peak_ = 0.0f;
   this->drive_work_j_ = 0.0f;
@@ -729,7 +707,7 @@ void RowingMachine::reset() {
   this->drive_length_filter_.reset();
   this->release_length_filter_.reset();
   this->distance_integrator_.reset();
-  this->work_integrator_.reset();
+  this->total_work_j_ = 0.0f;
   this->init_drag_();
   // The flywheel pulse counter is deliberately left alone: every stroke measure is a
   // difference, and zeroing it mid-stroke would wrap the next drive length.
@@ -740,7 +718,6 @@ void RowingMachine::reset() {
     // with the current values and re-publish instead of reporting the zeroed boot states.
     this->rpm_filter_.apply(this->clamped_rpm_);
     this->speed_filter_.seed(this->speed_raw_, this->tick_ms_);
-    this->power_filter_.seed(this->power_raw_, this->tick_ms_);
     // The force window is deliberately kept: it still holds the pulses of the stroke in progress,
     // which is what the next rate is measured against.
     this->drive_in_ms_ = this->edge_ms_;
@@ -760,8 +737,7 @@ void RowingMachine::reset() {
 }
 
 void RowingMachine::log_settings_() const {
-  ESP_LOGD(TAG, "Rowing started: speed magic %.4f, power magic %.4f, magnets %u", this->speed_magic_,
-           this->power_magic_, this->magnets_);
+  ESP_LOGD(TAG, "Rowing started: speed magic %.4f, magnets %u", this->speed_magic_, this->magnets_);
   this->log_live_stats_();
 }
 
@@ -782,7 +758,6 @@ void RowingMachine::dump_config() {
   ESP_LOGCONFIG(TAG, "  Assuming stopped after %" PRIu32 " ms without a pulse",
                 this->timeout_us_ / MICROSECONDS_PER_MILLISECOND);
   ESP_LOGCONFIG(TAG, "  Speed magic: %.4f", this->speed_magic_);
-  ESP_LOGCONFIG(TAG, "  Power magic: %.4f", this->power_magic_);
   ESP_LOGCONFIG(TAG,
                 "  Drive force: inertia %.2f kg m^2, drum radius %.3f m, parasitic torque %.2f N m, "
                 "coast scale %.2f",

@@ -4,7 +4,6 @@ import esphome.config_validation as cv
 from esphome.const import (
     CONF_DISTANCE,
     CONF_DIV_RATIO,
-    CONF_POWER,
     CONF_SPEED,
     DEVICE_CLASS_DISTANCE,
     DEVICE_CLASS_DURATION,
@@ -62,13 +61,6 @@ CONFIG_SCHEMA = cv.Schema(
             unit_of_measurement=UNIT_SPLIT,
             accuracy_decimals=1,
             icon=ICON_TIMER,
-        ),
-        cv.Optional(CONF_POWER): sensor.sensor_schema(
-            unit_of_measurement=UNIT_WATT,
-            accuracy_decimals=1,
-            device_class=DEVICE_CLASS_POWER,
-            state_class=STATE_CLASS_MEASUREMENT,
-            icon=ICON_POWER,
         ),
         cv.Optional(CONF_FORCE): sensor.sensor_schema(
             unit_of_measurement=UNIT_FORCE,
@@ -150,7 +142,6 @@ async def to_code(config: ConfigType) -> None:
     sensors = sensor.sub_sensors(config)
     await sensors(CONF_SPEED, hub.set_speed_sensor)
     await sensors(CONF_SPLIT, hub.set_split_sensor)
-    await sensors(CONF_POWER, hub.set_power_sensor)
     await sensors(CONF_FORCE, hub.set_force_sensor)
     await sensors(CONF_HANDLE_POWER, hub.set_handle_power_sensor)
     await sensors(CONF_DISTANCE, hub.set_distance_sensor)

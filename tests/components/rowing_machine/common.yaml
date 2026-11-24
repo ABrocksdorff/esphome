@@ -8,7 +8,6 @@ rowing_machine:
   internal_filter: 2ms
   timeout: 5s
   speed_magic: 1.7
-  power_magic: 2.8
   max_deceleration: 0.99
   high_freq_loop: true
 
@@ -19,8 +18,6 @@ sensor:
       name: Speed
     split:
       name: Split
-    power:
-      name: Power
     force:
       name: Force
     distance:

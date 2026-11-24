@@ -7,7 +7,6 @@ rowing_machine:
   internal_filter: 1ms
   timeout: 15min
   speed_magic: 3.0
-  power_magic: 5.0
   max_deceleration: 0
   inertia: 5.0
   parasitic_torque: 5.0

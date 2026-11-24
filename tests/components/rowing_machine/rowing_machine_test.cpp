@@ -33,15 +33,6 @@ TEST(CalcSpeed, MoreDragMeansFaster) {
   EXPECT_GT(calc_speed(60.0f, 1.7f, -0.0006f), calc_speed(60.0f, 1.7f, -0.0003f));
 }
 
-// --- calc_power ---
-
-TEST(CalcPower, CubicInSpeed) { EXPECT_FLOAT_EQ(calc_power(2.0f, 3.0f), 24.0f); }
-
-TEST(CalcPower, ZeroAndNegativeSpeedGiveZero) {
-  EXPECT_FLOAT_EQ(calc_power(0.0f, 3.0f), 0.0f);
-  EXPECT_FLOAT_EQ(calc_power(-1.0f, 3.0f), 0.0f);
-}
-
 // --- calc_time_per_distance ---
 
 TEST(CalcTimePerDistance, SplitsTheDistance) { EXPECT_FLOAT_EQ(calc_time_per_distance(2.0f, 500.0f), 250.0f); }
@@ -164,7 +155,7 @@ TEST(TrapezoidIntegrator, TrapezoidAreaOfASpeedProfile) {
 }
 
 TEST(TrapezoidIntegrator, ScalePicksTheTimeBase) {
-  TrapezoidIntegrator power_in_hours(1.0f / MILLISECONDS_PER_HOUR);
+  TrapezoidIntegrator power_in_hours(1.0f / 3600000.0f);  // watts to watt hours
   power_in_hours.update(0.0f, 0);
   power_in_hours.update(100.0f, 3600000);
   EXPECT_NEAR(power_in_hours.result(), 50.0f, 1e-2f);
@@ -302,7 +293,6 @@ static std::string stream_value(const std::string &sample, const std::string &ke
 static constexpr uint32_t TEST_FILTER_US = 2000;
 static constexpr uint32_t TEST_TIMEOUT_US = 5000000;
 static constexpr float TEST_WHEEL_TRAVEL_M = 1.727876f;
-static constexpr float TEST_POWER_MAGIC = 2.8f;
 static constexpr float TEST_MAX_DECELERATION = 0.995f;
 
 /// gpio_intr() needs a real pin, so the tests leave behind the state one complete
@@ -311,7 +301,7 @@ class RowingProbe : public RowingMachine {
  public:
   explicit RowingProbe(uint8_t magnets = 1, uint32_t filter_us = TEST_FILTER_US, uint32_t timeout_us = TEST_TIMEOUT_US,
                        float max_deceleration = TEST_MAX_DECELERATION)
-      : RowingMachine(filter_us, timeout_us, magnets, TEST_WHEEL_TRAVEL_M, TEST_POWER_MAGIC, max_deceleration) {
+      : RowingMachine(filter_us, timeout_us, magnets, TEST_WHEEL_TRAVEL_M, max_deceleration) {
     // setup() primes the drag model; the tests cannot run setup() because it needs a pin.
     this->init_drag_();
     // setup() also latches the idle pin level; the edge tests assume an idle-high sensor.
@@ -342,7 +332,7 @@ class RowingProbe : public RowingMachine {
   uint32_t next_target_m() const { return this->next_target_m_; }
   void set_next_target_m(uint32_t metres) { this->next_target_m_ = metres; }
   float distance_m() const { return this->distance_integrator_.result(); }
-  float work_wh() const { return this->work_integrator_.result(); }
+  float work_wh() const { return this->total_work_j_ / JOULES_PER_WATT_HOUR; }
   uint32_t filter_us() const { return this->filter_us_; }
   uint32_t timeout_us() const { return this->timeout_us_; }
   uint8_t magnet_count() const { return this->magnets_; }
@@ -456,9 +446,8 @@ TEST(RowingPhase, BootStatesReportAStoppedSession) {
 
 TEST(RowingPhase, GapLongerThanTheTimeoutEndsTheSession) {
   RowingProbe rower;
-  sensor::Sensor speed, power;
+  sensor::Sensor speed;
   rower.set_speed_sensor(&speed);
-  rower.set_power_sensor(&power);
 
   rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
@@ -467,7 +456,6 @@ TEST(RowingPhase, GapLongerThanTheTimeoutEndsTheSession) {
   rower.run_loop(7000);
   EXPECT_FALSE(rower.get_state());
   EXPECT_FLOAT_EQ(speed.get_state(), 0.0f);
-  EXPECT_FLOAT_EQ(power.get_state(), 0.0f);
 }
 
 TEST(RowingPhase, TheGapAfterTheLastPulseEarnsNoDistance) {
@@ -1843,9 +1831,8 @@ TEST(RowingPhase, NextSessionReportsItsOwnSpeed) {
 
 TEST(RowingPhase, SpellReadingsSettleInsideTheSpeedSwing) {
   RowingProbe rower;
-  sensor::Sensor speed, power;
+  sensor::Sensor speed;
   rower.set_speed_sensor(&speed);
-  rower.set_power_sensor(&power);
 
   // Twenty seconds of rowing whose rpm ramps up for three pulses and coasts down for two, so the
   // fit crosses the transition band both ways and the readings get published. At this wobble the
@@ -1870,7 +1857,6 @@ TEST(RowingPhase, SpellReadingsSettleInsideTheSpeedSwing) {
   EXPECT_GT(fastest, 1.2f * slowest);
   EXPECT_GT(speed.get_state(), slowest);
   EXPECT_LT(speed.get_state(), fastest);
-  EXPECT_GT(power.get_state(), 0.0f);
 }
 
 TEST(RowingPhase, SlowRowingSettlesInTheSameWallClockTime) {
@@ -2280,6 +2266,9 @@ TEST(RowingPhase, ADriveUnderTheCordFloorEndsItsPhaseAndEarnsNothing) {
   run_rpm_ramp(rower, now_ms, rpm, 1500.0f, 80.0f);
   EXPECT_EQ(rower.stroke_count(), 1u);
   EXPECT_TRUE(handle_power.has_state());
+  // The session's watt hours are the joules of the drives that counted: a counted drive adds some,
+  // and the uncounted ones above added none.
+  EXPECT_GT(rower.work_wh(), 0.0f);
 
   // The same thirteen-pulse drive on a rig with no slide: set_max_drive_cord_m(0) says the cord a drive
   // pays out means nothing here, which turns both bounds off, and the drive counts on its lift alone.
