@@ -314,8 +314,10 @@ published `schlagzahl` over each run:
 | B, floor OFF | 3.02 s | 19.9 | 25.4 | **+27.7 %** |
 
 With the floor the reported rate sits a couple of percent off a person rowing to it; without it the
-same effort reports about 28 % too fast. Stroke count is unaffected either way — **20/20 in both
-runs** — so the floor is not adding or dropping strokes, it is keeping the rate honest. `kraft`,
+same effort reports about 28 % too fast. The floor is also what keeps a stroke from being **missed**:
+run A counts 20/20, but run B without the floor counts only **19/20** — one full pull fails the lift
+gate on a wheel the missing floor leaves spinning fast (troughs 210–240 rpm). So the floor is not just
+keeping the rate honest, without it the machine also loses a stroke. `kraft`,
 `zugleistung` and `drivelength` are read off raw rpm and edge counts, so the clamp provably cannot
 move them; the force/power gaps between the runs are effort, not the clamp. Speed, cube-power and
 `drag` do not separate cleanly at this sample size (confounded by the run-to-run effort). Full
