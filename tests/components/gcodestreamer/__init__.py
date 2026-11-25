@@ -1,13 +1,16 @@
+# This file's presence makes pytest treat this directory as a package named
+# "gcodestreamer"; required for cpp unit testing.
 import esphome.codegen as cg
+from esphome.components import socket as socket_component
 from tests.testing_helpers import ComponentManifestOverride
 
 
 def override_manifest(manifest: ComponentManifestOverride) -> None:
-    # gcodestreamer.h declares an AsyncServer and AsyncClient pointer, and the
-    # socket-based AsyncClient/AsyncServer implementations only compile when a
-    # socket backend is chosen. The api test does the same thing; here it is
-    # needed only so the component sources link in the unit-test binary.
+    # gcodestreamer.h holds a TcpClientLink and a TcpListener; both headers and
+    # their helper sources compile only when a socket implementation and these
+    # helpers are selected.
     async def to_code_testing(config):
         cg.add_define("USE_SOCKET_IMPL_BSD_SOCKETS")
+        socket_component.require_tcp_listener()
 
     manifest.to_code = to_code_testing

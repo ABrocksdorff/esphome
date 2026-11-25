@@ -1,65 +1,20 @@
 #include "gcodestreamer.h"
 
+#include "esphome/core/application.h"
+
+#include <algorithm>
+#include <cinttypes>
+#include <cstring>
+#include <memory>
+
 namespace esphome::gcodestreamer {
 
 static const char *const TAG = "GCodeStreamer";
 
-#ifdef USE_ESP8266
-
 void GCodeStreamer::setup() {
   ESP_LOGCONFIG(TAG, "Setting up ...");
-  this->server_.begin();
-  this->server_.onClient(
-      [this](void * /*unused*/, AsyncClient *new_client) {
-        if (new_client == nullptr) {
-          return;
-        }
-        if (this->client_ == nullptr) {
-          this->client_ = new_client;
-          this->connecting_flag_ = true;
-
-          new_client->onDisconnect(
-              [this](void * /*unused*/, AsyncClient *client) {
-                this->client_connected_ = false;
-                this->disconnecting_flag_ = true;
-                this->rx_len_ = 0;
-                this->rx_full_flag_ = false;
-                this->line_too_long_flag_ = false;
-                delete client;  // NOLINT
-                this->client_ = nullptr;
-              },
-              nullptr);
-
-          new_client->onData(
-              [this](void * /*unused*/, AsyncClient *client, void *data, size_t len) {
-                if (len == 0 || data == nullptr) {
-                  return;
-                }
-                client->ackLater();
-                const auto *buf = static_cast<const uint8_t *>(data);
-                size_t free = this->rx_capacity_ - this->rx_len_;
-                if (len > free) {
-                  len = free;
-                  this->rx_full_flag_ = true;
-                }
-                memcpy(this->rx_buf_.get() + this->rx_len_, buf, len);
-                this->rx_len_ += len;
-                this->last_recv_tcp_ = millis();
-              },
-              nullptr);
-
-        } else {
-          new_client->onDisconnect(
-              [](void * /*unused*/, AsyncClient *client) {
-                delete client;  // NOLINT
-              },
-              nullptr);
-
-          new_client->write("Another client already connected - Bye Bye\n");
-          new_client->close(true);
-        }
-      },
-      this);
+  this->link_.begin(TAG);
+  this->listener_.begin(TAG);
 
   this->queue_.init(this->buffer_size_);
   for (uint8_t i = 0; i < this->buffer_size_; i++) {
@@ -70,43 +25,85 @@ void GCodeStreamer::setup() {
   this->rx_len_ = 0;
 
   this->publish_initial_state(false);
-  this->maintenance_last_ = millis();
+  this->maintenance_last_ = App.get_loop_component_start_time();
+}
+
+void GCodeStreamer::sync_link_() {
+  const bool up = this->link_.connected();
+  this->link_was_up_ = up;
+  this->rx_len_ = 0;
+  this->rx_pending_ = false;
+  this->rx_full_flag_ = false;
+  this->line_too_long_flag_ = false;
+  this->debug_enabled_ = false;
+  this->publish_state(up);
+  this->reset_printer_();
+  if (up) {
+    this->high_freq_.start();
+    this->tx_drop_logged_ = false;
+    this->last_recv_tcp_ = App.get_loop_component_start_time();
+    this->write_to_client_("GCodeStreamer ready\n");
+    ESP_LOGI(TAG, "Client connected");
+  } else {
+    this->high_freq_.stop();
+    ESP_LOGI(TAG, "Client disconnected");
+  }
+}
+
+void GCodeStreamer::read_from_client_() {
+  // No queue slot free to put a parsed line in, so stop reading and let TCP
+  // flow control throttle the peer.
+  if (this->is_queue_full_()) {
+    return;
+  }
+  const size_t room = this->rx_capacity_ - this->rx_len_;
+  if (room == 0) {
+    // process_tcp_buffer_() reports the overflow; keep what it has not parsed.
+    this->rx_pending_ = true;
+    return;
+  }
+  const ssize_t got = this->link_.read(reinterpret_cast<uint8_t *>(this->rx_buf_.get() + this->rx_len_), room);
+  if (got <= 0) {
+    // A dropped link (-1) is handled by sync_link_() on the next pass.
+    if (got == 0) {
+      this->rx_pending_ = false;
+    }
+    return;
+  }
+  this->rx_len_ += static_cast<size_t>(got);
+  this->last_recv_tcp_ = App.get_loop_component_start_time();
+  this->rx_pending_ = static_cast<size_t>(got) == room;
+}
+
+void GCodeStreamer::write_to_client_(const char *text) {
+  const size_t len = strlen(text);
+  if (this->link_.tx_free() < len) {
+    if (!this->tx_drop_logged_) {
+      this->tx_drop_logged_ = true;
+      ESP_LOGW(TAG, "TX buffer full, dropping client output");
+    }
+    return;
+  }
+  this->link_.queue(reinterpret_cast<const uint8_t *>(text), len);
 }
 
 void GCodeStreamer::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   this->loops_++;
-  // The primary disconnect callback already deleted the AsyncClient and nulled
-  // client_ synchronously. Do not touch client_ here; on a same-tick reconnect
-  // (A disconnects, B connects before loop runs) client_ points at B.
-  if (this->disconnecting_flag_) {
-    this->disconnecting_flag_ = false;
-    this->high_freq_.stop();
-    this->debug_enabled_ = false;
-    this->publish_state(false);
-    this->reset_printer_();
-    ESP_LOGI(TAG, "Client disconnected");
+  // link_was_up_ holds the accept until the previous peer's edge has run.
+  this->listener_.poll(this->link_, !this->link_was_up_);
+  if (this->link_.connected() != this->link_was_up_) {
+    this->sync_link_();
   }
-  if (this->connecting_flag_) {
-    this->connecting_flag_ = false;
-    if (this->client_ == nullptr) {
-      // Connect was immediately undone by a disconnect on the same tick.
-    } else {
-      this->client_connected_ = true;
-      this->publish_state(true);
-      this->client_->write("GCodeStreamer ready\n");
-      this->high_freq_.start();
-      this->last_recv_tcp_ = now;
-      const IPAddress ip = this->client_->remoteIP();
-      char ip_str[16];
-      snprintf(ip_str, sizeof(ip_str), "%" PRIu8 ".%" PRIu8 ".%" PRIu8 ".%" PRIu8, ip[0], ip[1], ip[2], ip[3]);
-      ESP_LOGI(TAG, "New client connected from %s", ip_str);
-      this->reset_printer_();
-    }
+  if (this->link_was_up_ && (this->rx_pending_ || this->link_.ready())) {
+    this->read_from_client_();
   }
+  // The serial side runs without a client: the reset lines queued by a dropped
+  // peer still have to reach the printer.
   this->read_from_serial_();
   this->write_to_serial_();
   this->process_tcp_buffer_();
+  this->link_.flush_tx();
   if (now - this->maintenance_last_ >= TEN_SECONDS_MS) {
     this->maintenance_last_ = now;
     this->run_maintenance_();
@@ -209,59 +206,61 @@ void GCodeStreamer::dispatch_serial_line_(const char *line) {
 }
 
 void GCodeStreamer::serial_in_(const char *line) {
-  if (this->client_connected_) {
+  if (this->link_was_up_) {
     char to_send[MAX_COMMAND_LENGTH + 2];
     snprintf(to_send, sizeof(to_send), "%s\n", line);
-    this->client_->write(to_send);
+    this->write_to_client_(to_send);
   }
 }
 
 void GCodeStreamer::relay_serial_in_(const char *line) {
-  if (this->client_connected_) {
+  if (this->link_was_up_) {
     char to_send[MAX_COMMAND_LENGTH + 2 + 10 + 6];
     snprintf(to_send, sizeof(to_send), "%" PRIu32 " recv %s\n", this->last_recv_serial_, line);
-    this->client_->write(to_send);
+    this->write_to_client_(to_send);
     this->serial_in_(line);
   }
 }
 
 void GCodeStreamer::relay_serial_out_(const char *line) {
-  if (this->client_connected_) {
+  if (this->link_was_up_) {
     char to_send[MAX_SENT_LINE_LENGTH + 10 + 6];
     snprintf(to_send, sizeof(to_send), "%" PRIu32 " send %s\n", this->last_send_serial_, line);
-    this->client_->write(to_send);
+    this->write_to_client_(to_send);
   }
 }
 
 void GCodeStreamer::run_debug_() {
-  if (this->client_connected_) {
+  if (this->link_was_up_) {
     char to_send[170];
     snprintf(to_send, sizeof(to_send),
              "%" PRIu32 " dbug bs %zu qs %zu fh %" PRIu32 " l# %" PRIu32 " lc %u rs %" PRIu32 " ss %" PRIu32
              " rt %" PRIu32 "\n",
              App.get_loop_component_start_time(), this->rx_len_, this->queue_count_,
-             static_cast<uint32_t>(ESP.getFreeHeap()),  // NOLINT(readability-static-accessed-through-instance)
-             this->line_number_, this->loops_, this->last_recv_serial_, this->last_send_serial_, this->last_recv_tcp_);
-    this->client_->write(to_send);
+             static_cast<uint32_t>(RAMAllocator<uint8_t>().get_free_heap_size()), this->line_number_, this->loops_,
+             this->last_recv_serial_, this->last_send_serial_, this->last_recv_tcp_);
+    this->write_to_client_(to_send);
   }
   this->loops_ = 0;
 }
 
 void GCodeStreamer::run_maintenance_() {
-  if (this->client_connected_) {
+  if (this->link_was_up_) {
     const uint32_t now = App.get_loop_component_start_time();
     if (this->is_queue_empty_()) {
       if (now > this->last_recv_tcp_ + TCP_IDLE_TIME_MS) {
         if (this->no_exit_flag_) {
           return;
         }
-        this->client_->write("Close idle connection\n");
-        this->client_->close();
+        this->write_to_client_("Close idle connection\n");
+        this->link_.flush_tx();
+        this->link_.close();
         ESP_LOGI(TAG, "Close idle connection");
       }
     } else if (this->optimistic_resends_ >= MAX_OPTIMISTIC_RESENDS) {
-      this->client_->write("Printer off-line, close connection\n");
-      this->client_->close();
+      this->write_to_client_("Printer off-line, close connection\n");
+      this->link_.flush_tx();
+      this->link_.close();
       ESP_LOGI(TAG, "Printer off-line, close connection");
     }
   }
@@ -272,18 +271,20 @@ void GCodeStreamer::process_tcp_buffer_() {
     this->rx_full_flag_ = false;
     this->rx_len_ = 0;
     ESP_LOGE(TAG, "RX buffer full");
-    if (this->client_connected_) {
-      this->client_->write("RX buffer full\n");
-      this->client_->close();
+    if (this->link_was_up_) {
+      this->write_to_client_("RX buffer full\n");
+      this->link_.flush_tx();
+      this->link_.close();
     }
     return;
   }
   if (this->line_too_long_flag_) {
     this->line_too_long_flag_ = false;
     ESP_LOGW(TAG, "Line too long");
-    if (this->client_connected_) {
-      this->client_->write("Line too long\n");
-      this->client_->close();
+    if (this->link_was_up_) {
+      this->write_to_client_("Line too long\n");
+      this->link_.flush_tx();
+      this->link_.close();
     }
     return;
   }
@@ -320,9 +321,6 @@ void GCodeStreamer::process_tcp_buffer_() {
   const size_t consumed = line_len + 1;
   memmove(this->rx_buf_.get(), it_line + 1, this->rx_len_ - consumed);
   this->rx_len_ -= consumed;
-  if (this->client_ != nullptr) {
-    this->client_->ack(consumed);
-  }
 
   if (j == 0) {
     return;
@@ -340,9 +338,10 @@ void GCodeStreamer::process_tcp_buffer_() {
     } else if (starts_with(line, ";QUIET")) {
       this->quiet_flag_ = true;
     } else if (starts_with(line, ";EXIT")) {
-      if (this->client_connected_) {
-        this->client_->write("Bye Bye\n");
-        this->client_->close();
+      if (this->link_was_up_) {
+        this->write_to_client_("Bye Bye\n");
+        this->link_.flush_tx();
+        this->link_.close();
       }
     } else if (starts_with(line, ";NORELAYIN")) {
       this->relay_serial_in_flag_ = false;
@@ -466,21 +465,17 @@ void GCodeStreamer::queue_pop_() {
 
 void GCodeStreamer::dump_config() {
   ESP_LOGCONFIG(TAG, "GCodeStreamer:");
-  ESP_LOGCONFIG(TAG, "  TCP Port: %u", this->port_);
+  ESP_LOGCONFIG(TAG, "  TCP Port: %u", this->link_.port());
   ESP_LOGCONFIG(TAG, "  Buffer up to %u lines", this->buffer_size_);
 }
 
 void GCodeStreamer::on_shutdown() {
-  if (this->client_connected_) {
-    this->client_->write("GCodeStreamer shutdown\n");
-    this->client_->close(true);
+  if (this->link_was_up_) {
+    this->write_to_client_("GCodeStreamer shutdown\n");
+    this->link_.flush_tx();
+    this->link_.close();
   }
-  if (this->client_ != nullptr) {
-    delete this->client_;  // NOLINT
-    this->client_ = nullptr;
-  }
+  this->listener_.close();
 }
-
-#endif  // USE_ESP8266
 
 }  // namespace esphome::gcodestreamer
