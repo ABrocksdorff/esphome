@@ -83,7 +83,11 @@ void RowingMachine::handle_edge_(const EdgeSample &edge, uint32_t pulse) {
 
   if (this->edge_pulse_width_us_ == 0) {
     // The first pulse since boot has no earlier edge to measure a width against, so there is no
-    // flywheel speed to take from it yet.
+    // flywheel speed to take from it yet. The clocks are still anchored on it: the pulse after that
+    // measures its gap and its session time from here, not from boot. No rpm figures are invented.
+    this->last_edge_ms_ = this->edge_ms_;
+    this->last_tick_ms_ = this->tick_ms_;
+    this->last_total_pulses_ = this->total_pulses_at_edge_;
     return;
   }
 

@@ -632,6 +632,8 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   uint32_t edge_delta_t_ms_{0};
   uint32_t last_edge_ms_{0};
   uint32_t tick_delta_t_ms_{0};
+  // The tick of the pass that last took an edge. The silence gate and the session clock both measure
+  // from it, so the edge with no width to measure has to anchor it as well.
   uint32_t last_tick_ms_{0};
   uint32_t total_pulses_at_edge_{0};
   uint32_t last_total_pulses_{0};

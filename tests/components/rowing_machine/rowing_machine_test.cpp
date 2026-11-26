@@ -483,6 +483,26 @@ TEST(RowingPhase, TheGapAfterTheLastPulseEarnsNoDistance) {
   EXPECT_FLOAT_EQ(work.get_state(), spent);
 }
 
+TEST(RowingPhase, TheFirstEdgeOfABootAnchorsThePulseAfterIt) {
+  // The first accepted edge of a boot carries no width: there is no earlier edge to measure one
+  // against, so loop() takes no flywheel speed from it. It still has to anchor the clocks on that edge,
+  // or the pulse after it measures its gap across everything since boot instead of across its own
+  // magnet gap. The stream's gap column is what shows it: 1000 ms, not the 10000 ms of boot.
+  RowingProbe rower;
+  text_sensor::TextSensor curve;
+  rower.set_curve_sensor(&curve);
+
+  rower.feed_pulse(9000, 0);  // nine seconds of idle sensor before the wheel turns
+  rower.run_loop(9000);
+  EXPECT_EQ(rower.pulse_count(), 1u);
+  EXPECT_FALSE(rower.running());  // an edge with no width in it opens no spell
+
+  // A 600 rpm one magnet wheel from there: one millisecond a pulse.
+  rower.feed_pulse(10000, 1000000);
+  rower.run_loop(10000);
+  EXPECT_NEAR(rower.measured_rpm(), 60.0f, 0.01f);
+  EXPECT_EQ(stream_value(curve.get_state(), R"("gap":)"), "1000");
+}
 TEST(RowingPhase, AQuietSensorLineIsNotReadAsAFreshPulse) {
   RowingProbe rower;
 
