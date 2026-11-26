@@ -6,7 +6,10 @@ a TCP socket, forwards them to the serial device, and streams the serial
 device's responses back to the client. It is also registered as a
 `binary_sensor` (active while a TCP client is connected).
 
-> **Note:** This component is only compatible with the ESP8266.
+> **Note:** This component needs a `wifi:` or `ethernet:` entry. It uses the
+> shared `socket` TCP listener instead of a platform-specific TCP library, and
+> is compile-tested on ESP8266, ESP32, RP2040 and LibreTiny (BK72xx), which
+> covers all three socket implementations.
 
 ## Configuration
 
@@ -26,7 +29,7 @@ gcodestreamer:
 
 ### Variables
 
-- `wifi:` (or `ethernet:`) — required. The component auto-loads `async_tcp`, which depends on `network`, which pulls in `mdns`; on ESP8266 `mdns` validates against a network interface.
+- `wifi:` (or `ethernet:`) — required. The component auto-loads `socket`, which depends on `network`, which pulls in `mdns`; `mdns` validates against a network interface.
 - `uart:` — required. The UART bus must have both `tx_pin` and `rx_pin`.
 
 ### Optional variables and internals
@@ -38,8 +41,8 @@ gcodestreamer:
   send queue and the TCP receive buffer are sized from this value and
   allocated at startup. Heap cost is `2 * buffer_size * 96` bytes:
   roughly 3 KB at 16 (default), 6 KB at 32, and 12 KB at the maximum of 64.
-  An active TCP connection costs an additional 3-5 KB of heap for
-  `AsyncClient` socket buffers. On ESP8266, a free heap of ~20 KB is
+  An active TCP connection adds the socket's own buffers plus a 1 KB
+  outgoing buffer the component fills before handing lines to the stack. On ESP8266, a free heap of ~20 KB is
   typical when `api`, `ota` and `mdns` are also enabled, and ~10 KB when
   `web_server` is active; leave headroom for the rest of the firmware
   before picking a value near the top of the range.
@@ -55,6 +58,9 @@ including an optimistic resend policy when acknowledgements are missed.
 On TCP connect and disconnect the printer is reset: heaters/fans are turned
 off, X is homed, and the line-number counter is re-initialized. The printer is
 not touched at firmware boot.
+
+Only one client is served at a time. A client that connects while another one
+is still connected waits in the network stack until the first one closes.
 
 The component doubles as a binary sensor: it reports `on` while a TCP
 client connection is active, so you can use it with `on_board` automations

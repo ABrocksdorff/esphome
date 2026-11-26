@@ -1,7 +1,8 @@
 #pragma once
 
-#include "esphome/components/async_tcp/async_tcp.h"
 #include "esphome/components/binary_sensor/binary_sensor.h"
+#include "esphome/components/socket/tcp_client_link.h"
+#include "esphome/components/socket/tcp_listener.h"
 #include "esphome/components/uart/uart.h"
 #include "esphome/core/application.h"
 #include "esphome/core/component.h"
@@ -58,21 +59,13 @@ inline uint8_t checksum_line(const char *line) {
   return checksum;
 }
 
-// The component class itself is ESP8266-only: it uses the ESPAsyncTCP
-// API (`ack`/`ackLater`, `close(bool)`, single-arg `write`, `remoteIP`)
-// that the socket-based AsyncClient used on other platforms does not
-// provide. The schema rejects non-ESP8266 configs, but the source
-// still has to compile on host for C++ unit tests, so the class is
-// gated out there while the pure helpers above stay testable.
-#ifdef USE_ESP8266
-
 struct SendLine {
   std::array<char, MAX_COMMAND_LENGTH + 1> text{};
 };
 
 class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySensor, public Component {
  public:
-  GCodeStreamer(uint16_t port, uint8_t buffer_size) : server_(port), port_(port), buffer_size_(buffer_size) {}
+  GCodeStreamer(uint16_t port, uint8_t buffer_size) : buffer_size_(buffer_size) { this->link_.set_port(port); }
 
   void setup() override;
   void loop() override;
@@ -85,6 +78,9 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   void run_debug_();
   void write_to_serial_();
   void read_from_serial_();
+  void read_from_client_();
+  void write_to_client_(const char *text);
+  void sync_link_();
   void process_tcp_buffer_();
   void end_serial_line_();
   void dispatch_serial_line_(const char *line);
@@ -102,10 +98,12 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
 
   HighFrequencyLoopRequester high_freq_;
 
-  AsyncServer server_;
-  AsyncClient *client_{nullptr};
-  bool client_connected_{false};
-  uint16_t port_;
+  socket::TcpClientLink link_;
+  socket::TcpListener listener_;
+  // The link state loop() saw last; edges run sync_link_().
+  bool link_was_up_{false};
+  // The TX overflow warning is logged at most once per connection.
+  bool tx_drop_logged_{false};
   uint8_t buffer_size_;
   FixedVector<SendLine> queue_;
   size_t queue_head_{0};
@@ -113,6 +111,8 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   std::unique_ptr<char[]> rx_buf_;
   size_t rx_len_{0};
   size_t rx_capacity_{0};
+  // A read stopped before EAGAIN; ready() stays false until new data arrives.
+  bool rx_pending_{false};
   bool rx_full_flag_{false};
   bool line_too_long_flag_{false};
   char line_to_send_[MAX_COMMAND_LENGTH + 1]{'\n'};
@@ -122,8 +122,6 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   bool relay_serial_out_flag_{false};
   bool quiet_flag_{false};
   bool no_exit_flag_{false};
-  bool connecting_flag_{false};
-  bool disconnecting_flag_{false};
   bool debug_enabled_{false};
   uint16_t optimistic_resends_{0};
   uint32_t printer_timeout_{0};
@@ -140,7 +138,5 @@ class GCodeStreamer : public uart::UARTDevice, public binary_sensor::BinarySenso
   uint32_t serial_line_start_{0};
   bool serial_line_overflow_{false};
 };
-
-#endif  // USE_ESP8266
 
 }  // namespace esphome::gcodestreamer

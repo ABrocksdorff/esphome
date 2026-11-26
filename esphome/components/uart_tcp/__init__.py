@@ -95,17 +95,23 @@ def _final_validate(config: ConfigType) -> ConfigType:
     fv.id_declaration_match_schema(_reject_dummy_receiver)(config[CONF_UART_ID])
 
     if config[CONF_ROLE] == "server":
-        # Two listeners on one port cannot both serve it. Only uart_tcp and
-        # tcp_uart servers are compared here, not other listeners such as api.
+        # Two listeners on one port cannot both serve it. Only uart_tcp,
+        # tcp_uart and gcodestreamer servers are compared here, not other
+        # listeners such as api.
         port = config[CONF_PORT]
         ports = data.setdefault(CONF_PORT, set())
-        if port in ports or any(
-            conf[CONF_ROLE] == "server" and conf[CONF_PORT] == port
-            for conf in full_config.get(TCP_UART_DOMAIN, [])
+        gcs = full_config.get("gcodestreamer", {})
+        if (
+            port in ports
+            or any(
+                conf[CONF_ROLE] == "server" and conf[CONF_PORT] == port
+                for conf in full_config.get(TCP_UART_DOMAIN, [])
+            )
+            or gcs.get(CONF_PORT) == port
         ):
             raise cv.Invalid(
                 f"Port {port} is already the listen port of another uart_tcp "
-                "server or of a tcp_uart server.",
+                "server, a tcp_uart server, or gcodestreamer.",
                 [CONF_PORT],
             )
         ports.add(port)
