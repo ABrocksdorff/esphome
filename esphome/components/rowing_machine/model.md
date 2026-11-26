@@ -80,6 +80,10 @@ The component splits each stroke using the rpm trend at each pulse:
   drive has lasted more than `500 ms`;
 - **release ends / drive starts** when rpm rises above the previous pulse's rpm **and** the
   release has lasted more than `750 ms`;
+- each phase is timed to the pulse that opens the next one, not to the pulse that spotted it: the drive
+  runs from its first pulse to the one that ends the pull, the release from that pulse to the one before
+  the next catch is spotted. Neither counts a gap the other already counted, so `drive + release` is the
+  whole cycle between two catches;
 - a gap without pulses longer than `timeout` (default `✅` 5 s) ends the session;
 - stroke statistics: `drive_duration`, `release_duration`, `div_ratio = release/drive`,
   `stroke_rate = 60000/(drive+release)` spm, `drive_length` in metres of cord paid out
@@ -395,7 +399,7 @@ known force times cord speed (§15-§16).
 Gaps 1-3 are closed on this branch (commit "Stream a sample for every flywheel pulse"): the text
 sensor registered under `text_sensor:` now emits one sample per accepted pulse, in every phase,
 including a hand-spun coast where the phase machine never transitions, capped at one sample per
-100 ms.
+`CURVE_MIN_INTERVAL_MS` = 25 ms.
 
 ```
 {"p":2,"ms":420,"rpm":272.7,"gap":220,"drive":0}
@@ -475,7 +479,7 @@ with §5.
 | `SPEED_SMOOTHING_MS` | 5000 | EMA time constant |
 | `RPM_FILTER_ALPHA` / `DRAG_FILTER_ALPHA` / `DURATION_FILTER_ALPHA` | 0.6 / 0.3 / 0.3 | per pulse / per stroke / per stroke |
 | `CYCLE_RATE_WINDOW_US` / `CYCLE_OPEN_RATE_RPM_S` = `CYCLE_CLOSE_RATE_RPM_S` / `CYCLE_MIN_RISE_RPM` + `CYCLE_MIN_RISE_FRACTION` | 150 ms / 25 / 15 rpm + 10 % | slope hysteresis flipping the phases; no phase minimums any more. The rise is measured from the lowest filtered rpm of the spell, seeded from its first reading that sees a turning wheel |
-| `CURVE_MIN_INTERVAL_MS` | 25 | throttle on the mid-drive stream only: every edge of a 16 magnet wheel up to 150 rpm |
+| `CURVE_MIN_INTERVAL_MS` | 25 | throttle on the stream sample taken between phase boundaries, in either phase: a 16 magnet wheel at 150 rpm sends an edge every 25 ms |
 | schema ranges | speed 1–3, deceleration 0–1, magnets 1–64 | |
 
 ---
