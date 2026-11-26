@@ -49,13 +49,21 @@ DEFAULT_DRAG_SCALE = 1.0
 MIN_FILTER_MS = 1
 MIN_TIMEOUT_MS = 1
 MAX_TIMEOUT_MINUTES = 15
+# The handler debounces every flywheel edge against this, so it has to stay under the shortest gap
+# the machine makes: 7.5 ms between edges at 16 magnets and the 250 rpm top of model.md §12.
+MAX_FILTER_MS = 5
 
 
 def validate_internal_filter(value: Any) -> TimePeriodMicroseconds:
-    """Reject a pulse debounce shorter than the firmware floor."""
+    """Reject a pulse debounce the firmware floors, or one no flywheel edge can get past."""
     period = cv.positive_time_period_microseconds(value)
     if period.total_milliseconds < MIN_FILTER_MS:
         raise cv.Invalid(f"Internal filter must be at least {MIN_FILTER_MS}ms")
+    if period.total_milliseconds > MAX_FILTER_MS:
+        raise cv.Invalid(
+            f"Internal filter must be at most {MAX_FILTER_MS}ms: wider than the gap between "
+            "flywheel edges and no pulse is ever counted"
+        )
     return period
 
 
@@ -67,6 +75,20 @@ def validate_timeout(value: Any) -> TimePeriodMicroseconds:
     if period.total_minutes > MAX_TIMEOUT_MINUTES:
         raise cv.Invalid(f"Timeout must be at most {MAX_TIMEOUT_MINUTES} minutes")
     return period
+
+
+def validate_periods(config: ConfigType) -> ConfigType:
+    """Reject a filter the silence gate can never get past: nothing is ever reported."""
+    if (internal_filter := config[CONF_INTERNAL_FILTER]) >= (
+        timeout := config[CONF_TIMEOUT]
+    ):
+        raise cv.Invalid(
+            f"'{CONF_INTERNAL_FILTER}' ({internal_filter.total_milliseconds}ms) must stay shorter "
+            f"than '{CONF_TIMEOUT}' ({timeout.total_milliseconds}ms): the flywheel counts as "
+            "stopped after that much silence, so no edge is ever counted before it resets. "
+            f"Lower '{CONF_INTERNAL_FILTER}' or raise '{CONF_TIMEOUT}'"
+        )
+    return config
 
 
 rowing_machine_ns = cg.esphome_ns.namespace("rowing_machine")
@@ -107,6 +129,7 @@ CONFIG_SCHEMA = cv.All(
             }
         )
     ),
+    validate_periods,
     cv.only_on([PLATFORM_ESP32, PLATFORM_ESP8266]),
 )
 
