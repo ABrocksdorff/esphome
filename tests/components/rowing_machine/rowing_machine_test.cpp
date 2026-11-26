@@ -827,12 +827,28 @@ TEST(RowingPhase, DragIsOnlyTakenFromAReleaseThatKeptSlowingDown) {
   EXPECT_NEAR(rower.flywheel_rpm(), 60000.0f / 115.0f, 0.01f);
 
   // The drag figure travels with the stroke statistics, which are published when the drive the
-  // release just opened comes to an end. The figure itself is measured at the release's two ends.
+  // release just opened comes to an end. It sits between the release's two ends: the pulse that closed
+  // the drive at 4400 ms and the pulse before the release ended at 7400 ms, a 3000 ms span. The last
+  // 1000 ms, from that pulse to the catch at 8400 ms, is the drive's and not the coast's: measuring the
+  // rate over 4000 ms instead of 3000 shallows it by a quarter and the sensor reads 255.6, some 15
+  // units - thirty times this tolerance - away from the figure the two readings give.
+  //
+  // The reading the release opens on is not the raw width of that pulse. At 4200 ms the wheel reads
+  // 1000 rpm, and the coast table's steepest 162 rpm/s lets it lose 16.2 rpm in the 100 ms to the next
+  // pulse, so the 62100 us pulse (966.2 rpm) is floored at 0.995 x (1000 - 16.2) = 978.9 and the 63000
+  // us pulse that closes the drive (952.4 rpm) is floored again off that, at 0.995 x (978.9 - 16.2) =
+  // 957.9. The three pulses down the coast are inside the table, so 521.7 rpm reaches the other end
+  // unlifted.
   rower.feed_pulse(8400, 60000);  // 1000 rpm: the fit crossed, stroke 2 opens
   rower.run_loop(8400);
-  const float release_start_rpm = 60000.0f / 63.0f;  // the pulse that ended the drive
-  const float release_end_rpm = 60000.0f / 115.0f;   // the pulse before the release ended
-  const float rate = calc_log_rate(release_start_rpm, release_end_rpm, 4000);
+  // The two pulses that close the drive are 100 ms apart, so each table rate is taken over 0.1 s. Both
+  // sit under the floor the reading before them allows, and each floor is measured off the lifted
+  // reading, the way the machine walks the pulses.
+  const float floored_at_4300 = TEST_MAX_DECELERATION * (1000.0f - calc_coast_rate(1000.0f, DEFAULT_DRAG_SCALE) * 0.1f);
+  const float floored_at_4400 =
+      TEST_MAX_DECELERATION * (floored_at_4300 - calc_coast_rate(floored_at_4300, DEFAULT_DRAG_SCALE) * 0.1f);
+  const float release_end_rpm = 60000.0f / 115.0f;  // the pulse before the release ended
+  const float rate = calc_log_rate(floored_at_4400, release_end_rpm, 3000);
   EXPECT_LT(rate, 0.0f);
   const float expected = -(DRAG_FILTER_ALPHA * rate + (1.0f - DRAG_FILTER_ALPHA) * DEFAULT_DRAG) * DRAG_SENSOR_SCALE;
 
