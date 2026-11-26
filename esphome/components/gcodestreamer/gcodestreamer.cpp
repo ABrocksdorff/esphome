@@ -51,9 +51,10 @@ void GCodeStreamer::sync_link_() {
 }
 
 void GCodeStreamer::read_from_client_() {
-  // No queue slot free to put a parsed line in, so stop reading and let TCP
-  // flow control throttle the peer.
   if (this->is_queue_full_()) {
+    // No slot for a parsed line; TCP flow control throttles the peer. Keep
+    // asking: ready() may drop while the bytes still sit in the stack.
+    this->rx_pending_ = true;
     return;
   }
   const size_t room = this->rx_capacity_ - this->rx_len_;
@@ -78,7 +79,8 @@ void GCodeStreamer::read_from_client_() {
 void GCodeStreamer::write_to_client_(const char *text) {
   const size_t len = strlen(text);
   if (this->link_.tx_free() < len) {
-    if (!this->tx_drop_logged_) {
+    // tx_free() is 0 on a link that just dropped; that is not an overflow.
+    if (this->link_.connected() && !this->tx_drop_logged_) {
       this->tx_drop_logged_ = true;
       ESP_LOGW(TAG, "TX buffer full, dropping client output");
     }
@@ -288,7 +290,7 @@ void GCodeStreamer::process_tcp_buffer_() {
     }
     return;
   }
-  if (this->is_queue_full_() || this->rx_len_ == 0) {
+  if (this->rx_len_ == 0) {
     return;
   }
   const char *begin = this->rx_buf_.get();
@@ -298,6 +300,9 @@ void GCodeStreamer::process_tcp_buffer_() {
     if (this->rx_len_ >= this->rx_capacity_) {
       this->rx_full_flag_ = true;
     }
+    return;
+  }
+  if (this->is_queue_full_()) {
     return;
   }
 
