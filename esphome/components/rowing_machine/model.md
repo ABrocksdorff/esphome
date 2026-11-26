@@ -118,7 +118,7 @@ P = k · (m/60)³ · 1000 · (−λ) · rpm³
 With the constants it had then (`k = 2.8`, `m = 1.727876`) that is
 
 ```
-P[W] ≈ 6.688e-5 · (−λ) · rpm³        at λ = −3.0e-4 →  P ≈ 2.01e-5 · rpm³
+P[W] ≈ 6.687e-2 · (−λ) · rpm³        at λ = −3.0e-4 →  P ≈ 2.01e-5 · rpm³
 v[m/s] ≈ 0.028798 · rpm · (−1000λ)^(1/3)   → at λ = −3.0e-4,  v ≈ 0.01928 · rpm
 ```
 
