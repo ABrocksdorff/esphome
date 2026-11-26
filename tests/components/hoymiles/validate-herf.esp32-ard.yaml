@@ -1,0 +1,33 @@
+esphome:
+  name: hoysherf
+
+esp32:
+  board: nodemcu-32s
+  framework:
+    type: arduino
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+time:
+  - platform: sntp
+    id: sntp_time
+
+hoymiles:
+  id: hoy1
+  serial: 0x282100000000
+  dtu_serial: 0x2821ffffffff
+  model: HERF_2CH
+  ce_pin:
+    number: 18
+
+sensor:
+  - platform: hoymiles
+    hoymiles_id: hoy1
+    ac_power:
+      name: AC Power
+    dc_voltage0:
+      name: DC Voltage
+    dc_current1:
+      name: DC Current 1

@@ -1,0 +1,40 @@
+esphome:
+  name: hoytest
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+time:
+  - platform: sntp
+    id: sntp_time
+
+hoymiles:
+  id: hoy1
+  serial: 0x112100000000
+  dtu_serial: 0x1121ffffffff
+  model: HM_1CH
+  ce_pin:
+    number: 18
+  spi_host: hspi
+  clk_pin: 14
+  miso_pin: 12
+  mosi_pin: 13
+  cs_pin: 15
+  pa_level: low
+  irq_pin:
+    number: 20
+
+sensor:
+  - platform: hoymiles
+    hoymiles_id: hoy1
+    dc_voltage0:
+      name: DC Voltage
+    dc_power0:
+      name: DC Power
+    ac_power:
+      name: AC Power
+    ac_max_daily_power:
+      name: AC Max Daily Power
+    inv_max_temperature:
+      name: Inverter Max Temperature

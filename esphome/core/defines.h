@@ -114,6 +114,7 @@
 #define USE_HOERMANN_HCP_IDENTITY
 #define USE_HOMEASSISTANT_TIME
 #define USE_HOMEASSISTANT_TIMEZONE
+#define USE_HOYMILES_RF24
 #define USE_HT16K33_CHAR_GLYPH_OVERRIDES
 #define HT16K33_CHAR_SECONDARY_COUNT 1
 #define USE_HTTP_REQUEST_OTA_WATCHDOG_TIMEOUT 8000  // NOLINT
@@ -493,7 +494,10 @@
 #define USE_OTA_SIGNED_VERIFICATION_MULTI_KEY
 // Stub values for tooling; a real build's codegen emits these from verification_keys.
 #define OTA_TRUSTED_KEY_COUNT 1
-#define OTA_TRUSTED_KEY_DIGESTS {{0}}
+#define OTA_TRUSTED_KEY_DIGESTS \
+  { \
+    { 0 } \
+  }
 #define USE_OTA_DOWNGRADE_PROTECTION
 #define USE_OTA_PARTITIONS
 #define USE_ESP32_MIN_CHIP_REVISION_SET
@@ -856,7 +860,8 @@
 #endif
 
 #ifdef USE_HOST
-#define USE_ESPHOME_HOST_MAC_ADDRESS {0x98, 0x35, 0x69, 0xab, 0xf6, 0x79}
+#define USE_ESPHOME_HOST_MAC_ADDRESS \
+  { 0x98, 0x35, 0x69, 0xab, 0xf6, 0x79 }
 #define USE_HTTP_REQUEST_RESPONSE
 #define USE_SERIAL_PROXY_HOST_UART
 // Host only: the uart arm would shadow the native logger UART arms in other envs
