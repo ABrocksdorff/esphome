@@ -424,6 +424,65 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   EXPECT_NEAR(div_ratio.get_state(), 1600.0f / 3200.0f, 0.01f);
 }
 
+TEST(RowingPhase, AReleaseSpottedOnTheNextPulseStillGetsALength) {
+  RowingProbe rower;
+  // One magnet, cord bounds off: this is about the published stroke figures, not about the slide.
+  rower.set_max_drive_cord_m(0.0f);
+  sensor::Sensor strokes, release_duration, drive_duration, stroke_rate, div_ratio, drag;
+  rower.set_strokes_sensor(&strokes);
+  rower.set_release_duration_sensor(&release_duration);
+  rower.set_drive_duration_sensor(&drive_duration);
+  rower.set_stroke_rate_sensor(&stroke_rate);
+  rower.set_div_ratio_sensor(&div_ratio);
+  rower.set_drag_sensor(&drag);
+
+  // Stroke 1 runs the cycle above: drive opens at 4200 ms, the braking fit closes it at 7400 ms, and the
+  // next catch is spotted at 10600 ms. That leaves a release of one whole 1600 ms interval (7400 to
+  // 9000) and a drive of 3200 ms (9000 to 12200), both credited.
+  rower.feed_pulse(1000, 100000);  // 600 rpm
+  rower.run_loop(1000);
+  rower.feed_pulse(2600, 90000);  // 666.7 rpm
+  rower.run_loop(2600);
+  rower.feed_pulse(4200, 80000);  // 750 rpm: the fit crossed, the drive opens
+  rower.run_loop(4200);
+  rower.feed_pulse(7400, 107000);  // 560.7 rpm: the braking fit closes it, the release starts here
+  rower.run_loop(7400);
+  rower.feed_pulse(9000, 90000);  // 666.7 rpm
+  rower.run_loop(9000);
+  rower.feed_pulse(10600, 80000);  // 750 rpm: the fit crossed, stroke 2 opens and pays stroke 1
+  rower.run_loop(10600);
+  rower.feed_pulse(12200, 107000);  // 560.7 rpm: stroke 2's drive closes on the braking fit
+  rower.run_loop(12200);
+  EXPECT_EQ(rower.stroke_count(), 1u);
+  EXPECT_NEAR(release_duration.get_state(), 1600.0f, 0.01f);
+
+  // Stroke 3's catch is spotted on the very next pulse after the close, so the release never got an
+  // interval of its own: last_edge_ms_ is still 12200, the pulse that closed the drive, and the span
+  // the credit would use is 12200 - 12200 = 0 ms.
+  rower.feed_pulse(13800, 60000);  // 1000 rpm: +78 rpm/s fit, the drive opens
+  rower.run_loop(13800);
+  EXPECT_EQ(rower.stroke_count(), 2u);
+  rower.feed_pulse(15400, 63000);  // 952.4 rpm: still driving
+  rower.run_loop(15400);
+  // 560.7 rpm raw, lifted to 689.7 by the coast floor, -97 rpm/s fit: the drive closes 4800 ms after
+  // the 12200 ms it is credited from, and the published figures are the two averages after this.
+  rower.feed_pulse(17000, 107000);
+  rower.run_loop(17000);
+
+  // Drive lengths 3200, 3200, 4800 ms, weighted 0.3: 3200, 3200, then 0.7*3200 + 0.3*4800 = 3680 ms.
+  EXPECT_NEAR(drive_duration.get_state(), 3680.0f, 0.01f);
+  // The zero span is skipped, so the release average still holds stroke 1's measured 1600 ms. Feeding
+  // the zero would have pulled it to 0.7*1600 + 0.3*0 = 1120 ms and called that a release.
+  EXPECT_NEAR(release_duration.get_state(), 1600.0f, 0.01f);
+  EXPECT_NEAR(div_ratio.get_state(), 1600.0f / 3680.0f, 0.01f);
+  EXPECT_NEAR(stroke_rate.get_state(), 60000.0f / (3680.0f + 1600.0f), 0.01f);
+  EXPECT_FLOAT_EQ(strokes.get_state(), 2.0f);
+  // Nothing garbage reached the drag figure either: a zero interval has no rate to take, so the drag
+  // still sits at the value the boot seeded. Both releases here ran uphill, which the same guard
+  // discards, so it never moved.
+  EXPECT_NEAR(drag.get_state(), 300.0f, 0.01f);
+}
+
 TEST(RowingPhase, BootStatesReportAStoppedSession) {
   RowingProbe rower;
   binary_sensor::BinarySensor drive, release;

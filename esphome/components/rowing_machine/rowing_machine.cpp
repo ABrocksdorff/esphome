@@ -193,7 +193,11 @@ void RowingMachine::handle_stopped_() {
       // dropped. Flush it with the same bookkeeping that credit does; the flag says the drive closed,
       // so one still open when the wheel stopped earns nothing.
       this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, true);
-      this->release_length_filter_.apply(static_cast<float>(duration_ms));
+      // Same reason as in the release handler: a wheel that came to rest on the pulse that closed the
+      // drive measures no release, and a zero there would dilute the average of the real ones.
+      if (duration_ms > 0) {
+        this->release_length_filter_.apply(static_cast<float>(duration_ms));
+      }
       this->total_strokes_++;
     } else {
       this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, duration_ms, false);
@@ -369,7 +373,12 @@ void RowingMachine::handle_release_phase_() {
         // up to this edge would credit this magnet gap to the drive that starts here and to the release.
         const uint32_t release_span_ms = this->last_edge_ms_ - this->release_in_ms_;
         this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, release_span_ms, true);
-        this->release_length_filter_.apply(static_cast<float>(release_span_ms));
+        // A catch spotted on the pulse straight after the close leaves the release no interval of its
+        // own. Skip the sample rather than feed a zero: the average cannot tell a measured 0 ms from a
+        // release it never got to measure, and a zero there stops the stroke figures publishing at all.
+        if (release_span_ms > 0) {
+          this->release_length_filter_.apply(static_cast<float>(release_span_ms));
+        }
         this->total_strokes_++;
         this->stroke_pending_ = false;
       }
