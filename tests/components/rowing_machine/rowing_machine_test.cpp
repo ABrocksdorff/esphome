@@ -412,14 +412,16 @@ TEST(RowingPhase, StrokeCompletesWithoutForceCurveSensor) {
   EXPECT_TRUE(drive.get_state());
 
   // The second drive closes the same way, and only now are the stroke and both phase lengths
-  // reported: the drive measured 3200 ms both times and the release 3200 ms.
+  // reported. The drive ran 9000 to 12200 ms, 3200 ms both times; the release ran 7400 to 9000, one
+  // 1600 ms interval: the pulse at 9000 (666.7 rpm) is the wheel's last coast reading, and the gap from
+  // it to 10600 is the interval the drive above is credited with. Cycle 3200 + 1600 = 4800 ms.
   rower.feed_pulse(12200, 107000);  // 560.7 rpm
   rower.run_loop(12200);
   EXPECT_FLOAT_EQ(strokes.get_state(), 1.0f);
   // two turns of the same one-magnet wheel = 2 * 0.3613 m of cord
   EXPECT_NEAR(drive_length.get_state(), 0.7226f, 1e-3f);
-  EXPECT_NEAR(stroke_rate.get_state(), 60000.0f / 6400.0f, 0.01f);
-  EXPECT_NEAR(div_ratio.get_state(), 1.0f, 0.01f);
+  EXPECT_NEAR(stroke_rate.get_state(), 60000.0f / 4800.0f, 0.01f);
+  EXPECT_NEAR(div_ratio.get_state(), 1600.0f / 3200.0f, 0.01f);
 }
 
 TEST(RowingPhase, BootStatesReportAStoppedSession) {

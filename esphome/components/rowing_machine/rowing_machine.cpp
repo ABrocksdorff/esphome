@@ -364,12 +364,12 @@ void RowingMachine::handle_release_phase_() {
       // wheel: the close leaves the swing at zero for one that did not, so a wobble the cord bound cut
       // short is neither a stroke nor a drag measurement.
       if (this->cycle_drive_swing_rpm_ > 0.0f) {
-        // The two readings this rate sits between are the pulse that closed the drive and the pulse
-        // before this one, so the duration has to be the span between those two: up to this edge is one
-        // magnet gap longer than the samples span, which shallows the rate by that much.
-        this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, this->last_edge_ms_ - this->release_in_ms_,
-                           true);
-        this->release_length_filter_.apply(static_cast<float>(duration_ms));
+        // The release ends where the next drive is credited to start: the pulse before this one, whose
+        // reading is the last coast figure. Both the rate's span and the phase's own length stop there -
+        // up to this edge would credit this magnet gap to the drive that starts here and to the release.
+        const uint32_t release_span_ms = this->last_edge_ms_ - this->release_in_ms_;
+        this->update_drag_(this->release_in_rpm_, this->last_avg_rpm_, release_span_ms, true);
+        this->release_length_filter_.apply(static_cast<float>(release_span_ms));
         this->total_strokes_++;
         this->stroke_pending_ = false;
       }
