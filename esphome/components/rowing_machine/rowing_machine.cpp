@@ -804,7 +804,6 @@ void IRAM_ATTR RowingMachine::record_edge(RowingMachine *machine, bool level, ui
       // A pulse is complete when a long enough low level follows a valid one.
       const uint32_t period_us =
           machine->has_valid_low_edge_ ? machine->last_detected_edge_us_ - machine->last_valid_low_edge_us_ : 0;
-      machine->pulse_width_us_ = period_us;  // the newest one; loop() reads the queue
       machine->has_valid_low_edge_ = true;
       machine->last_valid_low_edge_us_ = machine->last_detected_edge_us_;
       machine->pin_is_high_ = false;

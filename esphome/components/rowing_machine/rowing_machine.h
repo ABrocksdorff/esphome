@@ -609,8 +609,7 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
   ISRInternalGPIOPin isr_pin_;
   volatile uint32_t last_detected_edge_us_{0};
   volatile uint32_t last_valid_low_edge_us_{0};
-  volatile uint32_t pulse_width_us_{0};  // the newest interval; loop() takes each one from the queue
-  volatile uint32_t total_pulses_{0};    // accepted edges since boot, and the queue's write position
+  volatile uint32_t total_pulses_{0};  // accepted edges since boot, and the queue's write position
   volatile bool pin_is_high_{false};
   volatile bool has_detected_edge_{false};
   volatile bool has_valid_low_edge_{false};

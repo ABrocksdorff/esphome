@@ -314,7 +314,6 @@ class RowingProbe : public RowingMachine {
   void feed_pulse(uint32_t now_ms, uint32_t pulse_width_us) {
     const uint32_t edge_us = now_ms * MICROSECONDS_PER_MILLISECOND;
     RowingMachine::queue_edge(this, edge_us, now_ms, pulse_width_us);
-    this->pulse_width_us_ = pulse_width_us;
     this->pin_is_high_ = false;
     this->has_detected_edge_ = true;
     this->last_detected_edge_us_ = edge_us;
@@ -340,7 +339,8 @@ class RowingProbe : public RowingMachine {
     RowingMachine::record_edge(this, level, now_us, now_us / MICROSECONDS_PER_MILLISECOND);
   }
   uint32_t pulse_count() const { return this->total_pulses_; }
-  uint32_t measured_width_us() const { return this->pulse_width_us_; }
+  // The width of the edge loop() is currently processing: what rpm and the force window are built from.
+  uint32_t measured_width_us() const { return this->edge_pulse_width_us_; }
   size_t edge_queue_size() const { return EDGE_RING_SIZE; }
   uint32_t edges_dropped() const { return this->edges_dropped_; }
   size_t force_window_count() const { return this->rpm_window_count_; }
@@ -1672,6 +1672,9 @@ TEST(RowingEdge, CountsOnePulsePerRevolutionAndMeasuresTheWidth) {
 
   rower.edge(false, 1000000);
   EXPECT_EQ(rower.pulse_count(), 1u);
+  // The width is read after loop() has taken that edge off the queue, so the test asserts on the
+  // same value rpm and the force window are built from.
+  rower.run_loop(1000);
   EXPECT_EQ(rower.measured_width_us(), 0u);
   rower.edge(true, 1100000);
   EXPECT_EQ(rower.pulse_count(), 1u);
@@ -1680,10 +1683,12 @@ TEST(RowingEdge, CountsOnePulsePerRevolutionAndMeasuresTheWidth) {
   // is the true 1000 ms revolution period.
   rower.edge(false, 2000000);
   EXPECT_EQ(rower.pulse_count(), 2u);
+  rower.run_loop(2000);
   EXPECT_EQ(rower.measured_width_us(), 1100000u);
   rower.edge(true, 2100000);
   rower.edge(false, 3000000);
   EXPECT_EQ(rower.pulse_count(), 3u);
+  rower.run_loop(3000);
   EXPECT_EQ(rower.measured_width_us(), 1000000u);
 }
 
