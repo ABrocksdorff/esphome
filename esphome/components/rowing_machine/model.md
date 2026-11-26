@@ -74,12 +74,19 @@ Consequences worth knowing:
 
 ## 3. Stroke phase model (as implemented)
 
-The component splits each stroke using the rpm trend at each pulse:
+The component splits each stroke on the slope of a straight-line fit of the filtered rpm over the last
+`CYCLE_RATE_WINDOW_US` (150 ms) of accepted pulses, taken at every pulse:
 
-- **drive ends / release starts** when `rpm` falls below the previous pulse's rpm **and** the
-  drive has lasted more than `500 ms`;
-- **release ends / drive starts** when rpm rises above the previous pulse's rpm **and** the
-  release has lasted more than `750 ms`;
+- **drive ends / release starts** when that fit has the wheel braking harder than
+  `CYCLE_CLOSE_RATE_RPM_S` (25 rpm/s); a drive also ends when the next pulse would take the cord past
+  `MAX_DRIVE_CORD_M` (1.10 m), or after `MAX_DRIVE_DURATION_MS` (2000 ms) once the fit has turned over;
+- **release ends / drive starts** when the fit has the wheel rising faster than `CYCLE_OPEN_RATE_RPM_S`
+  (25 rpm/s) **and** the release has taken back `CYCLE_RELEASE_FRACTION` (30 %) of the lift the last
+  counted drive gave the wheel, never less than `CYCLE_MIN_RISE_RPM` (15 rpm). The first drive of a spell
+  has no lift behind it, so it opens on the rise alone;
+- **a counted stroke is not the same thing as a phase flip**: the drive must also have lifted the wheel by
+  `CYCLE_MIN_RISE_RPM` (15 rpm) or `CYCLE_MIN_RISE_FRACTION` (10 %) of its own trough, and paid out at
+  least `MIN_DRIVE_CORD_M` (0.50 m) of cord, and it is only credited once the next drive opens;
 - each phase is timed to the pulse that opens the next one, not to the pulse that spotted it: the drive
   runs from its first pulse to the one that ends the pull, the release from that pulse to the one before
   the next catch is spotted. Neither counts a gap the other already counted, so `drive + release` is the
