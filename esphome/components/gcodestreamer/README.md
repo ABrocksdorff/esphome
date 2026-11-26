@@ -6,9 +6,9 @@ a TCP socket, forwards them to the serial device, and streams the serial
 device's responses back to the client. It is also registered as a
 `binary_sensor` (active while a TCP client is connected).
 
-> **Note:** This component needs a `wifi:` or `ethernet:` entry. It runs on any
-> platform ESPHome has a network stack for, because it uses the shared
-> `socket` TCP listener rather than a platform-specific TCP library.
+> **Note:** This component needs a `wifi:` or `ethernet:` entry. It uses the
+> shared `socket` TCP listener instead of a platform-specific TCP library, and
+> is compile-tested on ESP8266, ESP32 and RP2040.
 
 ## Configuration
 
