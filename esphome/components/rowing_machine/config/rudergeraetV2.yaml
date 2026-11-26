@@ -1,0 +1,508 @@
+substitutions:
+  device_name: rudergeraet
+  friendly_name: Rudergerät
+  device_description: TOPIOM Rudergerät Monitor
+
+  # Project info
+  project_name: "rower.topiom"
+  project_version: "2.1"
+
+  page_distance: "0"
+  page_watt: "1"
+  page_time: "2"
+  page_spm: "3"
+  page_split: "4"
+  page_pulse: "5"
+  page_clock: "99"
+
+esphome:
+  name: "${device_name}"
+  friendly_name: "${friendly_name}"
+  comment: "${device_description}"
+  project:
+    name: "${project_name}"
+    version: "${project_version}"
+  # update_interval: never; initial_value 99 parks the screen on the clock, draw it once here
+  on_boot:
+    priority: -100
+    then:
+      - component.update: my_display
+
+esp8266:
+  board: d1_mini
+
+external_components:
+  - source:
+      type: local
+      path: /opt/esphome/components/
+    components: [rowing_machine]
+
+globals:
+  - id: value_to_show
+    type: int
+    restore_value: no
+    initial_value: "${page_clock}"
+
+  - id: last_heartbeat_ms
+    type: uint32_t
+    restore_value: no
+    initial_value: "0"
+
+  - id: heartbeat
+    type: float
+    restore_value: no
+    initial_value: "0"
+
+wifi:
+  output_power: 8.5
+  fast_connect: true
+  post_connect_roaming: false
+  ssid: !secret tango_ssid
+  password: !secret tango_password
+
+mqtt:
+  broker: mqtt.pinzel.lan
+  discovery: false
+  keepalive: 120s
+
+logger:
+  baud_rate: 0
+  level: INFO
+
+api:
+  reboot_timeout: 0s
+
+ota:
+  - platform: esphome
+    password: !secret tango_ota_password
+
+sensor:
+  - platform: mqtt_subscribe
+    id: mqtt_heartbeat
+    topic: puls/sensor/pulse/state
+    on_value:
+      lambda: |-
+        id(last_heartbeat_ms) = App.get_loop_component_start_time();
+        id(heartbeat)=x;
+
+  - platform: mqtt_subscribe
+    id: mqtt_debug
+    topic: ${device_name}/set/debug
+    on_value:
+      lambda: |-
+        if(x>0.0){
+          id(my_rower).set_verbose(true);
+        }else{
+          id(my_rower).set_verbose(false);
+        }
+
+  - platform: mqtt_subscribe
+    id: mqtt_force
+    topic: ${device_name}/set/force_curve
+    on_value:
+      lambda: |-
+        if(x>0.0){
+          id(my_rower).set_force_curve(true);
+        }else{
+          id(my_rower).set_force_curve(false);
+        }
+
+  - platform: mqtt_subscribe
+    id: mqtt_high_freq
+    topic: ${device_name}/set/high_freq
+    on_value:
+      lambda: |-
+        if(x>0.0){
+          id(my_rower).set_high_freq_loop(true);
+        }else{
+          id(my_rower).set_high_freq_loop(false);
+        }
+
+  - platform: mqtt_subscribe
+    id: mqtt_speed_magic
+    topic: ${device_name}/set/speed_magic
+    on_value:
+      lambda: |-
+        id(my_rower).set_speed_magic(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_deceleration_magic
+    topic: ${device_name}/set/max_deceleration
+    on_value:
+      lambda: |-
+        id(my_rower).set_max_deceleration(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_inertia
+    topic: ${device_name}/set/inertia
+    on_value:
+      lambda: |-
+        id(my_rower).set_inertia(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_parasitic_torque
+    topic: ${device_name}/set/parasitic_torque
+    on_value:
+      lambda: |-
+        id(my_rower).set_parasitic_torque(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_drum_radius
+    topic: ${device_name}/set/drum_radius
+    on_value:
+      lambda: |-
+        id(my_rower).set_drum_radius(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_drag_scale
+    topic: ${device_name}/set/drag_scale
+    on_value:
+      lambda: |-
+        id(my_rower).set_drag_scale(x);
+
+  - platform: mqtt_subscribe
+    id: mqtt_led1
+    topic: ${device_name}/set/led1
+    on_value:
+      lambda: |-
+        auto call = id(light_led1).turn_on();
+        call.set_brightness(x);
+        call.set_publish(false);
+        call.set_save(false);
+        call.perform();
+
+  - platform: mqtt_subscribe
+    id: mqtt_led2
+    topic: ${device_name}/set/led2
+    on_value:
+      lambda: |-
+        auto call = id(light_led2).turn_on();
+        call.set_brightness(x);
+        call.set_publish(false);
+        call.set_save(false);
+        call.perform();
+
+  - platform: mqtt_subscribe
+    id: mqtt_led3
+    topic: ${device_name}/set/led3
+    on_value:
+      lambda: |-
+        auto call = id(light_led3).turn_on();
+        call.set_brightness(x);
+        call.set_publish(false);
+        call.set_save(false);
+        call.perform();
+
+  - platform: mqtt_subscribe
+    id: mqtt_led4
+    topic: ${device_name}/set/led4
+    on_value:
+      lambda: |-
+        auto call = id(light_led4).turn_on();
+        call.set_brightness(x);
+        call.set_publish(false);
+        call.set_save(false);
+        call.perform();
+
+  - platform: rowing_machine
+    speed:
+      name: "Geschwindigkeit"
+      id: speed_out
+      unit_of_measurement: "m/s"
+      accuracy_decimals: 1
+
+    split:
+        name: "500m"
+        id: split_out
+        unit_of_measurement: "s"
+
+    drag:
+        name: "Drag"
+        id: drag_out
+        accuracy_decimals: 1
+
+    work:
+        name: "Arbeit"
+        id: work_out
+        unit_of_measurement: "Wh"
+
+    strokes:
+        name: "Schlaege"
+        id: total_strokes_out
+        accuracy_decimals: 0
+
+    total_time:
+        name: "Zeit"
+        id: total_time_out
+        accuracy_decimals: 0
+        unit_of_measurement: s
+
+    release_duration:
+        name: "Release"
+        id: release_out
+        accuracy_decimals: 0
+        unit_of_measurement: ms
+
+    drive_duration:
+        name: "Drive"
+        id: drive_out
+        accuracy_decimals: 0
+        unit_of_measurement: ms
+
+    drive_length:
+      name: "DriveLength"
+      id: drive_length_out
+      unit_of_measurement: "m"
+      accuracy_decimals: 2
+
+    stroke_rate:
+      name: "Schlagzahl"
+      id: strokes_out
+      accuracy_decimals: 1
+      unit_of_measurement: spm
+
+    force:
+      name: "Kraft"
+      id: force_out
+      unit_of_measurement: "N"
+      accuracy_decimals: 1
+
+    handle_power:
+      name: "Zugleistung"
+      id: handle_power_out
+      unit_of_measurement: "W"
+      accuracy_decimals: 1
+
+    distance:
+      name: "Strecke"
+      id: distance_out
+      unit_of_measurement: "m"
+      accuracy_decimals: 0
+
+    div_ratio:
+      name: "Ratio"
+      id: ratio_out
+      accuracy_decimals: 3
+
+output:
+  - platform: gpio
+    id: output_led_blue
+    pin:
+      number: D4
+      inverted: True
+
+  - platform: esp8266_pwm
+    id: output_led1
+    pin: D6
+
+  - platform: esp8266_pwm
+    id: output_led2
+    pin: D7
+
+  - platform: esp8266_pwm
+    id: output_led3
+    # D8 is GPIO15, a boot strapping pad; never add a restore_mode that drives it at boot
+    pin: D8
+
+  - platform: esp8266_pwm
+    id: output_led4
+    pin: TX
+
+light:
+  - platform: monochromatic
+    output: output_led1
+    id: light_led1
+    default_transition_length: 500ms
+  - platform: monochromatic
+    output: output_led2
+    id: light_led2
+    default_transition_length: 500ms
+  - platform: monochromatic
+    output: output_led3
+    id: light_led3
+    default_transition_length: 500ms
+  - platform: monochromatic
+    output: output_led4
+    id: light_led4
+    default_transition_length: 500ms
+
+binary_sensor:
+  - platform: gpio
+    id: "button_reset"
+    pin:
+      number: GPIO0
+      inverted: true
+    trigger_on_initial_state: false
+    # GPIO0 is a boot strapping pad; a stray brush hit must not wipe a workout
+    filters:
+      - delayed_on: 500ms
+    on_press:
+      then:
+        - output.turn_on: output_led_blue
+        - lambda: |-
+            id(my_rower).reset();
+        - delay: 1s
+        - output.turn_off: output_led_blue
+
+  - platform: rowing_machine
+    release:
+      name: release
+      on_press:
+        then:
+          - lambda: |-
+              uint8_t page = id(value_to_show);
+              if (page >= 5)
+                page = 0;
+              else if (page == ${page_split} && id(heartbeat) == 0.0)
+                page = 0;   // no heart-rate source: skip the Pulse page
+              else
+                page++;
+              id(value_to_show) = page;
+          - component.update: my_display
+
+    drive:
+      name: drive
+      on_press:
+        then:
+          - output.turn_on: output_led_blue
+
+      on_release:
+        then:
+          - output.turn_off: output_led_blue
+
+text_sensor:
+  - platform: rowing_machine
+    force_curve:
+        name: Force
+
+    target:
+        name: Target
+
+i2c:
+  sda: D1
+  scl: D2
+  # ponytail: 100kHz made the 128x64 frame write ~100ms, and the page redraw runs inside a loop()
+  frequency: 400kHz
+
+interval:
+  - interval: 1s
+    then:
+      lambda: |-
+        constexpr uint32_t stale_ms = 60000;
+        if (App.get_loop_component_start_time() - id(last_heartbeat_ms) > stale_ms) {
+          id(heartbeat) = 0.0;
+        }
+
+  - interval: 1s
+    then:
+      - if:
+          condition:
+            lambda: 'return id(value_to_show) == ${page_clock};'
+          then:
+            - component.update: my_display
+
+time:
+  - platform: sntp
+    id: sntp_time
+    servers: ntp.pinzel.lan
+    timezone: Europe/Berlin
+
+font:
+  # DejaVu Sans Mono Bold 2.37, standing in for Roboto Mono: the Roboto Mono TTFs committed before
+  # *.ttf was marked binary lost bytes to the CRLF filter and cannot be recovered
+
+  - file: "DejaVuSansMono-Bold.ttf"
+    id: font_ui_big
+    size: 40
+
+  - file: "DejaVuSansMono-Bold.ttf"
+    id: font_ui_small
+    size: 20
+
+display:
+  - platform: ssd1306_i2c
+    update_interval: never
+    model: "SSD1306 128x64"
+    #reset_pin: D0
+    address: 0x3C
+    id: my_display
+    flip_y: false
+    flip_x: false
+    lambda: |-
+      switch (id(value_to_show)) {
+        case ${page_distance}:
+          //distance
+          it.printf(0, -6, id(font_ui_big), "%d", (int) (id(distance_out).state));
+          it.printf(0, 39, id(font_ui_small), "Meter");
+          break;
+        case ${page_watt}:
+          //zugleistung
+          it.printf(0, -6, id(font_ui_big), "%d", (int) id(handle_power_out).state);
+          it.printf(0, 39, id(font_ui_small), "Watt");
+          break;
+        case ${page_time}: {
+          //gesamtzeit
+          uint32_t secs = (uint32_t) id(total_time_out).state;
+          if (secs >= 3600) {
+            it.printf(0, -6, id(font_ui_big), "%" PRIu32 ":%02" PRIu32, secs / 3600, (secs / 60) % 60);
+            it.printf(0, 39, id(font_ui_small), "Stunden");
+          } else {
+            it.printf(0, -6, id(font_ui_big), "%" PRIu32 ":%02" PRIu32, (secs / 60) % 60, secs % 60);
+            it.printf(0, 39, id(font_ui_small), "Minuten");
+          }
+          break;
+        }
+        case ${page_spm}:
+          //SPM
+          it.printf(0, -6, id(font_ui_big), "%d", (int) id(strokes_out).state);
+          it.printf(0, 39, id(font_ui_small), "SPM");
+          break;
+        case ${page_split}: {
+          //500m
+          uint32_t secs = (uint32_t) id(split_out).state;
+          it.printf(0, -6, id(font_ui_big), "%" PRIu32 ":%02" PRIu32, (secs / 60) % 60, secs % 60);
+          it.printf(0, 39, id(font_ui_small), "500m");
+          break;
+        }
+        case ${page_pulse}:
+          //puls
+          it.printf(0, -6, id(font_ui_big), "%d", (int) id(heartbeat));
+          it.printf(0, 39, id(font_ui_small), "Puls");
+          break;
+        default: {
+          //uhrzeit
+          ESPTime t = id(sntp_time).now();
+          if (t.is_valid()) {
+            it.strftime(0, -6, id(font_ui_big), "%H:%M", t);
+          } else {
+            it.printf(0, -6, id(font_ui_big), "--:--");
+          }
+          it.printf(0, 39, id(font_ui_small), "Uhrzeit");
+          break;
+        }
+      }
+
+rowing_machine:
+  id: my_rower
+  name: rower
+  internal_filter: 2ms
+  timeout: 30s
+  pin:
+    number: D5
+    inverted: true
+    mode:
+      input: true
+      pullup: true
+
+  magnets: 16  # 16 magnets on the flywheel: one pulse every 1/16 of a turn
+
+  #rowing start -> cycle stats
+  on_press:
+    then:
+      - lambda: 'id(value_to_show) = ${page_distance};'
+      - component.update: my_display
+
+  #rowing stop -> display time
+  on_release:
+    then:
+      - lambda: 'id(value_to_show) = ${page_clock};'
