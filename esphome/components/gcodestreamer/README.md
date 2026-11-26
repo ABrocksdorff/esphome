@@ -8,7 +8,8 @@ device's responses back to the client. It is also registered as a
 
 > **Note:** This component needs a `wifi:` or `ethernet:` entry. It uses the
 > shared `socket` TCP listener instead of a platform-specific TCP library, and
-> is compile-tested on ESP8266, ESP32 and RP2040.
+> is compile-tested on ESP8266, ESP32, RP2040 and LibreTiny (BK72xx), which
+> covers all three socket implementations.
 
 ## Configuration
 
