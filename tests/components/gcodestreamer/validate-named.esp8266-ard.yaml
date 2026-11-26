@@ -1,0 +1,14 @@
+# Exercises schema paths not covered by the compile test:
+# binary sensor with only a name (id auto-generated), non-default port,
+# and mid-range buffer_size.
+packages:
+  uart: !include ../../test_build_components/common/uart/esp8266-ard.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+gcodestreamer:
+  name: Printer Relay
+  port: 12345
+  buffer_size: 32

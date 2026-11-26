@@ -1,0 +1,4 @@
+gcodestreamer:
+  id: gcodestreamer_test
+  port: 1212
+  buffer_size: 16
