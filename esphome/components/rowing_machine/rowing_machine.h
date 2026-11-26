@@ -478,8 +478,8 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
  protected:
   static void gpio_intr(RowingMachine *machine);
   /// The edge bookkeeping of the interrupt handler, taking the pin level and both stamps of
-  /// this instant - microseconds for the pulse timing, milliseconds for the session gap the
-  /// loop measures - so the host tests can feed a pulse train directly.
+  /// this instant - microseconds for the pulse timing, milliseconds for the stamp that travels
+  /// with the queued edge - so the host tests can feed a pulse train directly.
   static void record_edge(RowingMachine *machine, bool level, uint32_t now_us, uint32_t now_ms);
 
   // The accepted edges, queued by the handler for loop() to drain in the order they happened: the
@@ -603,13 +603,12 @@ class RowingMachine : public binary_sensor::BinarySensor, public Component {
 
   HighFrequencyLoopRequester high_freq_;
 
-  // pulse input, written by the interrupt handler. Edges are timed in microseconds; the
-  // last accepted low edge carries a millisecond stamp too, so the loop can measure the
-  // gap against its own cached tick without wrapping at the microsecond counter's rollover.
+  // pulse input, written by the interrupt handler. Edges are timed in microseconds, and each queued
+  // edge carries the millisecond stamp of the instant that confirmed it. The silence that ends a spell
+  // is measured between loop ticks, so no clock the handler owns is ever compared against the loop's.
   ISRInternalGPIOPin isr_pin_;
   volatile uint32_t last_detected_edge_us_{0};
   volatile uint32_t last_valid_low_edge_us_{0};
-  volatile uint32_t last_valid_low_edge_ms_{0};
   volatile uint32_t pulse_width_us_{0};  // the newest interval; loop() takes each one from the queue
   volatile uint32_t total_pulses_{0};    // accepted edges since boot, and the queue's write position
   volatile bool pin_is_high_{false};

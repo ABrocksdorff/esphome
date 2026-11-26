@@ -24,17 +24,16 @@ void RowingMachine::loop() {
   const uint32_t now = App.get_loop_component_start_time();
   this->tick_ms_ = now;
 
-  // The edge state below belongs to the interrupt handler; this loop only reads it.
-  const uint32_t low_edge_ms = this->last_valid_low_edge_ms_;
-  // A pulse stamped after this tick is not a gap, so the subtraction is guarded against
-  // wrapping into an enormous silence that would end a rowing spell.
-  if (this->has_valid_low_edge_ && low_edge_ms <= now &&
-      now - low_edge_ms > this->timeout_us_ / MICROSECONDS_PER_MILLISECOND) {
-    ESP_LOGD(TAG, "No pulse for %" PRIu32 " ms, assuming stopped", now - low_edge_ms);
-    if (this->is_running_) {
-      this->avg_rpm_ = 0.0f;
-      this->handle_stopped_();
-    }
+  // The silence a spell ends is measured between loop ticks, not against the handler's millis() stamp:
+  // this pass and the pass that processed the last edge are the same clock, so the gap is right across
+  // the 49.7 day rollover, and it cannot be hidden by a pulse that landed inside a blocked pass.
+  if (this->is_running_ && now - this->last_tick_ms_ > this->timeout_us_ / MICROSECONDS_PER_MILLISECOND) {
+    ESP_LOGD(TAG, "No pulse for %" PRIu32 " ms, assuming stopped", now - this->last_tick_ms_);
+    this->avg_rpm_ = 0.0f;
+    this->handle_stopped_();
+    // Return without draining. The edges queued during that stall keep their own stamps in the ring and
+    // the next pass takes them - the gate no longer holds, the spell is shut - as a spell of their own,
+    // instead of integrating the silence into the totals of the one that just closed.
     return;
   }
 
@@ -804,7 +803,6 @@ void IRAM_ATTR RowingMachine::record_edge(RowingMachine *machine, bool level, ui
       machine->pulse_width_us_ = period_us;  // the newest one; loop() reads the queue
       machine->has_valid_low_edge_ = true;
       machine->last_valid_low_edge_us_ = machine->last_detected_edge_us_;
-      machine->last_valid_low_edge_ms_ = now_ms;
       machine->pin_is_high_ = false;
       // Queued last, so loop() never sees an edge whose stamps are not written yet.
       queue_edge(machine, machine->last_detected_edge_us_, now_ms, period_us);

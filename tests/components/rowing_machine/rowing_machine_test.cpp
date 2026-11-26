@@ -320,7 +320,6 @@ class RowingProbe : public RowingMachine {
     this->last_detected_edge_us_ = edge_us;
     this->has_valid_low_edge_ = true;
     this->last_valid_low_edge_us_ = edge_us;
-    this->last_valid_low_edge_ms_ = now_ms;
   }
 
   void run_loop(uint32_t now_ms) {
@@ -333,6 +332,7 @@ class RowingProbe : public RowingMachine {
   void set_next_target_m(uint32_t metres) { this->next_target_m_ = metres; }
   float distance_m() const { return this->distance_integrator_.result(); }
   float work_wh() const { return this->total_work_j_ / JOULES_PER_WATT_HOUR; }
+  uint32_t session_time_ms() const { return this->total_time_ms_; }
   uint32_t filter_us() const { return this->filter_us_; }
   uint32_t timeout_us() const { return this->timeout_us_; }
   uint8_t magnet_count() const { return this->magnets_; }
@@ -483,6 +483,86 @@ TEST(RowingPhase, TheGapAfterTheLastPulseEarnsNoDistance) {
   EXPECT_FLOAT_EQ(work.get_state(), spent);
 }
 
+TEST(RowingPhase, ASpellEndsAcrossTheRolloverOfTheLoopClock) {
+  // millis() wraps every 49.7 days and the loop's cached tick wraps with it. A silence that straddles
+  // the wrap has to be measured between loop ticks: an interrupt stamp taken before it reads as being
+  // in the future afterwards, and a guard that compares against that never shuts the spell - nor
+  // releases the high frequency loop - for the rest of the device's life.
+  RowingProbe rower;
+  sensor::Sensor distance, work;
+  rower.set_distance_sensor(&distance);
+  rower.set_work_sensor(&work);
+
+  // Row up to five seconds before the wrap: 600 rpm on a one magnet wheel is about 11.6 m/s.
+  rower.feed_pulse(UINT32_MAX - 9000, 100000);
+  rower.run_loop(UINT32_MAX - 9000);
+  rower.feed_pulse(UINT32_MAX - 4000, 100000);
+  rower.run_loop(UINT32_MAX - 4000);
+  const float covered = rower.distance_m();
+  const float spent = rower.work_wh();
+  const uint32_t spent_ms = rower.session_time_ms();
+  EXPECT_GT(covered, 0.0f);
+  EXPECT_EQ(spent_ms, 5000u);
+
+  // The first pass on the far side of the wrap is 4901 ms after the last pulse: still a spell.
+  rower.run_loop(900);
+  EXPECT_TRUE(rower.get_state());
+
+  // A second pass, 10001 ms after the last pulse: the flywheel has stopped, wrap or no wrap.
+  rower.run_loop(6000);
+  EXPECT_FALSE(rower.get_state());
+  EXPECT_FLOAT_EQ(distance.get_state(), covered);
+
+  // The flywheel turns again. The silence between the stop and this pulse earns the session nothing:
+  // the totals closed at the last pulse, and this one opens a spell of its own.
+  rower.feed_pulse(12000, 100000);
+  rower.run_loop(12000);
+  EXPECT_TRUE(rower.get_state());
+  EXPECT_FLOAT_EQ(rower.distance_m(), covered);
+  EXPECT_FLOAT_EQ(rower.work_wh(), spent);
+  EXPECT_EQ(rower.session_time_ms(), spent_ms);
+  EXPECT_FLOAT_EQ(distance.get_state(), covered);
+  EXPECT_FLOAT_EQ(work.get_state(), spent);
+}
+
+TEST(RowingPhase, ABlockedPassLongerThanTheTimeoutEndsTheSession) {
+  // A pass that was blocked for longer than the timeout - a Wi-Fi reconnect, an OTA flush, a component
+  // hogging the loop, the 153 ms display frame this machine logged - comes back carrying the silence and
+  // a pulse at once. Measuring the silence from the newest edge would see a gap of nought, leave the
+  // spell open, and bill the whole stall to distance, work and session time.
+  RowingProbe rower;
+  sensor::Sensor distance, work;
+  rower.set_distance_sensor(&distance);
+  rower.set_work_sensor(&work);
+
+  rower.feed_pulse(1000, 1000000);  // 60 rpm, about 1.16 m/s
+  rower.run_loop(1000);
+  rower.feed_pulse(2000, 1000000);
+  rower.run_loop(2000);
+  const float covered = rower.distance_m();
+  const float spent = rower.work_wh();
+  const uint32_t spent_ms = rower.session_time_ms();
+  EXPECT_GT(covered, 0.0f);
+  EXPECT_EQ(spent_ms, 1000u);
+
+  // Seven seconds later, in one pass: the loop was away and the flywheel pulsed while it was.
+  rower.feed_pulse(9000, 1000000);
+  rower.run_loop(9000);
+  EXPECT_FALSE(rower.running());
+  EXPECT_FLOAT_EQ(rower.distance_m(), covered);
+  EXPECT_FLOAT_EQ(rower.work_wh(), spent);
+  EXPECT_EQ(rower.session_time_ms(), spent_ms);
+
+  // The edge is not lost. The next pass has no spell to time out, so it drains the edge the handler
+  // queued during the stall and that pulse opens the next spell - which reports no speed, as the
+  // pulse that opens a spell never does.
+  rower.run_loop(9016);
+  EXPECT_TRUE(rower.running());
+  EXPECT_EQ(rower.pulse_count(), 3u);
+  EXPECT_FLOAT_EQ(rower.distance_m(), covered);
+  EXPECT_EQ(rower.session_time_ms(), spent_ms);
+}
+
 TEST(RowingPhase, TheFirstEdgeOfABootAnchorsThePulseAfterIt) {
   // The first accepted edge of a boot carries no width: there is no earlier edge to measure one
   // against, so loop() takes no flywheel speed from it. It still has to anchor the clocks on that edge,
@@ -503,6 +583,7 @@ TEST(RowingPhase, TheFirstEdgeOfABootAnchorsThePulseAfterIt) {
   EXPECT_NEAR(rower.measured_rpm(), 60.0f, 0.01f);
   EXPECT_EQ(stream_value(curve.get_state(), R"("gap":)"), "1000");
 }
+
 TEST(RowingPhase, AQuietSensorLineIsNotReadAsAFreshPulse) {
   RowingProbe rower;
 
@@ -1528,23 +1609,37 @@ TEST(RowingPhase, ResetClearsTheSessionWithoutBreakingStrokeCounts) {
 }
 
 TEST(RowingPhase, SplitTargetKeepsCountingPastSixtyFiveThousandMetres) {
-  RowingProbe rower;
+  // The silence between pulses is now measured from the pass that processed the last one, so pulses
+  // 6000 s apart are a stop by definition - no wheel holds speed that long without reporting. The
+  // fixture paces them 3000 s apart against a 4000 s timeout, the longest the schema's uint32 period
+  // can hold, and still turns a 65 km split out of four pulses.
+  RowingProbe rower(1, TEST_FILTER_US, 4000000000u);
   text_sensor::TextSensor target;
   rower.set_target_sensor(&target);
   rower.set_next_target_m(65000);
 
   rower.feed_pulse(1000, 100000);
   rower.run_loop(1000);
-  rower.feed_pulse(6001000, 100000);
-  rower.run_loop(6001000);
-  // 600 rpm over 6000 s from a stop: (1.727876 m per revolution / 60) * 600 rpm *
-  // cbrt(0.3) = 11.57 m/s, so the wheel travel is scaled to per-second exactly once.
-  EXPECT_NEAR(rower.distance_m(), 34701.0f, 100.0f);
+  rower.feed_pulse(3001000, 100000);
+  rower.run_loop(3001000);
+  // 600 rpm over 3000 s from a stop: (1.727876 m per revolution / 60) * 600 rpm *
+  // cbrt(0.3) = 11.57 m/s, so the wheel travel is scaled to per-second exactly once. The trapezoid
+  // spends the first 3000 s climbing from nought: 3000 * 11.57 / 2.
+  EXPECT_NEAR(rower.distance_m(), 17350.0f, 100.0f);
   EXPECT_EQ(target.get_state(), "");
 
-  rower.feed_pulse(12001000, 100000);
-  rower.run_loop(12001000);
-  EXPECT_EQ(target.get_state(), R"({"m":65000,"ms":12000000})");
+  // One more whole 3000 s at the full pace: 17350 + 34695.
+  rower.feed_pulse(6001000, 100000);
+  rower.run_loop(6001000);
+  EXPECT_NEAR(rower.distance_m(), 52051.0f, 100.0f);
+  EXPECT_EQ(target.get_state(), "");
+
+  // The fourth pulse takes it over 65 km: 52051 + 34695, with the session clock at three whole 3000 s
+  // gaps because the pulse that opens a spell never spends one.
+  rower.feed_pulse(9001000, 100000);
+  rower.run_loop(9001000);
+  EXPECT_NEAR(rower.distance_m(), 86752.0f, 100.0f);
+  EXPECT_EQ(target.get_state(), R"({"m":65000,"ms":9000000})");
   EXPECT_EQ(rower.next_target_m(), 65500u);
 }
 
