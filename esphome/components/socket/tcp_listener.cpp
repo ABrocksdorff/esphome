@@ -3,8 +3,11 @@
 #if defined(USE_SOCKET_IMPL_LWIP_TCP) || defined(USE_SOCKET_IMPL_LWIP_SOCKETS) || defined(USE_SOCKET_IMPL_BSD_SOCKETS)
 
 #include "esphome/core/application.h"
+#include "esphome/core/hal.h"
 #include "esphome/core/log.h"
+#include "esphome/core/progmem.h"
 
+#include <algorithm>
 #include <cerrno>
 #include <cstring>
 #include <span>
@@ -14,18 +17,25 @@ namespace esphome::socket {
 // One client at a time; a second connection waits in the stack until the first drops.
 static constexpr int LISTEN_BACKLOG = 1;
 static constexpr uint32_t REJECT_LOG_INTERVAL_MS = 5000;
+// Stack chunk copied out of the flash message per write(); small to keep loop() stack use low.
+static constexpr size_t REJECT_CHUNK = 64;
 
 // Turn a peer away. The accepted socket blocks on every implementation but raw lwIP, so
 // keep the write non-blocking; shutdown(SHUT_WR) puts the FIN behind the text, which a
 // plain close() would replace with a reset over any byte the peer sent that we never read.
-static void reject_and_close(Socket &sock, const char *text) {
+static void reject_and_close(Socket &sock, ProgmemStr text) {
   sock.setblocking(false);
   int yes = 1;
   sock.setsockopt(IPPROTO_TCP, TCP_NODELAY, &yes, sizeof(yes));
-  const size_t len = strlen(text);
+  const size_t len = ESPHOME_strlen_P(text);
   size_t sent = 0;
+  // ponytail: one-shot best-effort write; a full send buffer drops the tail, which is
+  // fine for a goodbye message. progmem_memcpy reads flash on ESP8266, plain memcpy elsewhere.
   while (sent < len) {
-    const ssize_t written = sock.write(text + sent, len - sent);
+    const size_t chunk = std::min(len - sent, REJECT_CHUNK);
+    char buf[REJECT_CHUNK];
+    progmem_memcpy(buf, text + sent, chunk);
+    const ssize_t written = sock.write(buf, chunk);
     if (written <= 0) {
       break;
     }
@@ -59,8 +69,8 @@ void TcpListener::try_listen_(TcpClientLink &link) {
   link.note_attempt();
 }
 
-void TcpListener::accept_(TcpClientLink &link, const char *reject_msg) {
-  struct sockaddr_storage peer {};
+void TcpListener::accept_(TcpClientLink &link, ProgmemStr reject_msg) {
+  struct sockaddr_storage peer{};
   socklen_t peer_len = sizeof(peer);
   auto client = this->listen_->accept_loop_monitored(reinterpret_cast<struct sockaddr *>(&peer), &peer_len);
   if (client == nullptr) {

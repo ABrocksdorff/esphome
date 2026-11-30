@@ -7,6 +7,7 @@
 #ifdef USE_SOCKET_IPV4_ALLOW
 #include "ipv4_allow.h"
 #endif
+#include "esphome/core/progmem.h"
 #include "socket.h"
 #include "tcp_client_link.h"
 
@@ -30,7 +31,7 @@ class TcpListener {
   /// accepts until its own disconnect edge has run.
   /// A peer that arrives while link is connected is sent reject_msg and closed
   /// instead of waiting in the backlog; leaving reject_msg unset keeps it queued.
-  void poll(TcpClientLink &link, bool may_accept, const char *reject_msg = nullptr) {
+  void poll(TcpClientLink &link, bool may_accept, ProgmemStr reject_msg = nullptr) {
     if (this->listen_ == nullptr) {
       if (!link.in_backoff()) {
         this->try_listen_(link);
@@ -50,7 +51,7 @@ class TcpListener {
 
  protected:
   void try_listen_(TcpClientLink &link);
-  void accept_(TcpClientLink &link, const char *reject_msg);
+  void accept_(TcpClientLink &link, ProgmemStr reject_msg);
   /// One rate limited line: a client retrying in a loop must not fill the log.
   void log_rejected_(const char *peer);
 

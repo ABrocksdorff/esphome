@@ -136,7 +136,7 @@ void GCodeStreamer::note_tx_drop_() {
 void GCodeStreamer::loop() {
   this->loops_++;
   // link_was_up_ holds the accept until the previous peer's edge has run.
-  this->listener_.poll(this->link_, !this->link_was_up_, "Another client already connected - Bye Bye\n");
+  this->listener_.poll(this->link_, !this->link_was_up_, ESPHOME_F("Another client already connected - Bye Bye\n"));
   if (this->link_.connected() != this->link_was_up_) {
     this->sync_link_();
   }
