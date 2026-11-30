@@ -1,0 +1,24 @@
+# The upper gcode bounds: eight lines, and a line of exactly 80 characters
+# (MAX_COMMAND_LENGTH in gcodestreamer.h; 1 + 10 + 80 + 1 + 3 = 95 fits Marlin's block).
+# Rejected values cannot live in this directory, see validate-timeout-max.
+packages:
+  uart: !include ../../test_build_components/common/uart/esp8266-ard.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+gcodestreamer:
+  id: gcs_gcode_max
+  name: Max Safety Lines
+  boot_gcode: [M115]
+  connect_gcode:
+    - M140S0
+    - M104S0
+    - M107
+    - G28X
+    - G92.1
+    - M84
+    - M18
+    - G1 X1111111111111111111111111111111111111111111111111111111111111111111111111111
+  disconnect_gcode: [M107, M84]

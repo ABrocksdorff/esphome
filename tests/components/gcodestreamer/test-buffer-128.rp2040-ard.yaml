@@ -1,0 +1,13 @@
+# The upper bound: 128 queued lines reserve 2 * 128 * 81 = about 20.7 KB of static
+# RAM, the send queue and the staged TCP lines, which only the bigger chips take.
+packages:
+  uart: !include ../../test_build_components/common/uart/rp2040-ard.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+gcodestreamer:
+  id: gcs_128
+  buffer_size: 128
+  disconnect_gcode: [M107]

@@ -1,0 +1,15 @@
+# buffer_size is deliberately absent: this file checks the default against the
+# ESP8266 limit, which has the smallest heap of the platforms we test.
+packages:
+  uart: !include ../../test_build_components/common/uart/esp8266-ard.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+gcodestreamer:
+  id: gcs_default
+  name: Default Buffer Relay
+  # Required: the lines the printer gets when a client drops. The rest of this
+  # file still checks the buffer_size and printer_timeout defaults.
+  disconnect_gcode: [M107]

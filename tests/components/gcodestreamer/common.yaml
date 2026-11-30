@@ -1,4 +1,12 @@
 gcodestreamer:
   id: gcodestreamer_test
   port: 1212
+  # The peer filter shared with uart_tcp/tcp_uart; compiled on every platform.
+  allowed_ips:
+    - 192.168.1.10
+    - 192.168.1.0/24
   buffer_size: 16
+  printer_timeout: 7s
+  boot_gcode: M115
+  connect_gcode: [M140S0, M104S0, M107, G28X]
+  disconnect_gcode: [M107]

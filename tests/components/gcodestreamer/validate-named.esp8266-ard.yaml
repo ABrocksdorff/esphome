@@ -12,3 +12,4 @@ gcodestreamer:
   name: Printer Relay
   port: 12345
   buffer_size: 32
+  disconnect_gcode: [M107]

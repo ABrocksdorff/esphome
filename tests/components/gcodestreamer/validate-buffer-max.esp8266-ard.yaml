@@ -1,5 +1,5 @@
-# Exercises the upper buffer_size bound together with an explicit id and
-# name, and a low port number.
+# Exercises the ESP8266 upper buffer_size bound together with an explicit id
+# and name, and a low port number.
 packages:
   uart: !include ../../test_build_components/common/uart/esp8266-ard.yaml
 
@@ -12,3 +12,4 @@ gcodestreamer:
   name: Max Buffer Relay
   port: 20
   buffer_size: 64
+  disconnect_gcode: [M107]

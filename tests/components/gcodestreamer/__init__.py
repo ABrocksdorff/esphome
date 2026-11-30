@@ -12,5 +12,8 @@ def override_manifest(manifest: ComponentManifestOverride) -> None:
     async def to_code_testing(config):
         cg.add_define("USE_SOCKET_IMPL_BSD_SOCKETS")
         socket_component.require_tcp_listener()
+        # The queue depth and both buffer sizes are compile-time here. 4 matches the
+        # capacity the loopback fixtures saturate.
+        cg.add_define("GCODSTREAMER_BUFFER_SIZE", 4)
 
     manifest.to_code = to_code_testing

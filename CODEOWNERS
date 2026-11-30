@@ -243,6 +243,7 @@ esphome/components/ft5x06/* @clydebarrow
 esphome/components/ft63x6/* @gpambrozio
 esphome/components/fusb302b/* @remcom
 esphome/components/gcja5/* @gcormier
+esphome/components/gcodestreamer/* @ABrocksdorff
 esphome/components/gdk101/* @Szewcson
 esphome/components/gl_r01_i2c/* @pkejval
 esphome/components/globals/* @esphome/core

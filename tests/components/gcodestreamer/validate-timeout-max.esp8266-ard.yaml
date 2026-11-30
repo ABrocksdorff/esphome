@@ -1,0 +1,15 @@
+# The upper printer_timeout bound. A rejected value cannot live in this
+# directory: the runner counts `esphome config` exit 0 as a pass, and pytest
+# cannot import esphome from tests/components/* at all.
+packages:
+  uart: !include ../../test_build_components/common/uart/esp8266-ard.yaml
+
+wifi:
+  ssid: MySSID
+  password: password1
+
+gcodestreamer:
+  id: gcs_timeout_max
+  name: Long Timeout Relay
+  printer_timeout: 900s
+  disconnect_gcode: [M107]
