@@ -13,12 +13,12 @@ device's responses back to the client. It is also registered as a
 
 ## Using as an external component
 
-This component is not yet part of an ESPHome release. Load it from the feature
-branch in the `ABrocksdorff/esphome` fork with `external_components`:
+This component is not part of an ESPHome release. Load it from its own
+repository with `external_components`:
 
 ```yaml
 external_components:
-  - source: github://ABrocksdorff/esphome@feat/gcodestreamer-tcp-listener
+  - source: github://ABrocksdorff/gcodestreamer
     components: [gcodestreamer]
 ```
 
