@@ -14,11 +14,11 @@ device's responses back to the client. It is also registered as a
 ## Using as an external component
 
 This component is not yet part of an ESPHome release. Load it from the feature
-branch with `external_components`:
+branch in the `ABrocksdorff/esphome` fork with `external_components`:
 
 ```yaml
 external_components:
-  - source: github://esphome/esphome@feat/gcodestreamer-tcp-listener
+  - source: github://ABrocksdorff/esphome@feat/gcodestreamer-tcp-listener
     components: [gcodestreamer]
 ```
 
